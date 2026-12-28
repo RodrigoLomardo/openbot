@@ -3620,6 +3620,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     });
   });
   const channelEnvironment: Omit<ChannelConversationEnvironment, "channelId"> = {
+    usageLimited,
     isOwnSender: (senderId) =>
       isReaderAuthor(senderId, {
         memberId: workspace.state.memberId,

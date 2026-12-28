@@ -1464,7 +1464,7 @@ export function agentIpcHandlers({
             ).find((agent) => agent.id === agentId);
             if (!moved) throw new Error(sourceText("error.team.agentNotFound"));
             const agent = remoteServers.agentWithColor(serverId, moved);
-            return providerAccountId && providerAccountId !== DEFAULT_PROVIDER_ACCOUNT_ID
+            return !agent.pendingRuntime && providerAccountId && providerAccountId !== DEFAULT_PROVIDER_ACCOUNT_ID
               ? { ...agent, providerAccountId }
               : agent;
           }

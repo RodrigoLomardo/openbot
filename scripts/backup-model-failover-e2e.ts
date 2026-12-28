@@ -6320,6 +6320,69 @@ try {
     }
   });
 
+  for (const { title, name, input, returns } of [
+    {
+      title: "a model change behind a channel task gives its own reason, not the usage limit",
+      name: "Channel Changer",
+      input: { provider: "claude", model: PRIMARY },
+      returns: undefined,
+    },
+    {
+      title: "a model from the usage-limit card waits for a channel task and the agent can go back later",
+      name: "Channel Card",
+      input: { provider: "claude", model: PRIMARY, leaveUsageLimit: true },
+      returns: CODEX_MODEL,
+    },
+  ] as const)
+    await check(title, async () => {
+      failing([]);
+      await deleteAgentsWithWaitingWork();
+      await restart();
+      await rm(heldTurnFile, { force: true });
+      try {
+        await createCodex(`${name} Lead`);
+        const callTool = codexTools;
+        assert.ok(callTool, "The Codex agent ran a turn.");
+        const agent = await createCodex(name, { automatic: false, order: [] });
+        const caseId = name.replace(" ", "-").toLowerCase();
+        const delivery = (channelId: string) => {
+          const id = service.channels.store.assignments(channelId).at(-1)?.deliveryId;
+          return id ? mailbox.getDelivery(id)?.delivery : undefined;
+        };
+        const older = await assignChannelWork(agent.id, `${name} older`, `held-turn case:${caseId}-older`);
+        await waitFor("the older channel task to run", () => delivery(older)?.status === "running");
+        const newer = await assignChannelWork(agent.id, `${name} newer`, `usage-partial case:${caseId}`);
+        const waiting = await waitFor("the newer channel task to wait for the limit", () => {
+          const queued = delivery(newer);
+          return queued && service.queuedWait(queued.id)?.reason === "usage-limit" ? queued.id : null;
+        });
+
+        await runCauseEffect(service.updateAgent({ agentId: agent.id, ...input, reasoningEffort: "medium" }));
+        assert.equal(agentOf(agent.id).provider, "codex", "The older task keeps its provider.");
+        assert.equal(agentOf(agent.id).pendingRuntime?.provider, "claude", "The change waits.");
+        assert.deepEqual(service.queuedWait(waiting), { reason: "model-change", endsAt: null });
+        const { deliveries } = await callTool("send_message", {
+          recipientAgentIds: [agent.id],
+          text: "work behind the channel task",
+          expectsReply: false,
+        });
+        assert.equal(deliveries[0]?.queuedBecause, "model-change", "The sender gets the same reason.");
+        assert.equal(delivery(older)?.status, "running", "The older task still runs.");
+
+        writeFileSync(heldTurnFile, "release");
+        const task = await completedChannelTask(newer);
+        assert.equal(delivery(older)?.status, "completed", "The older task ended.");
+        assert.equal(agentOf(agent.id).provider, "claude", "The change applied.");
+        assert.equal(agentOf(agent.id).pendingRuntime, undefined);
+        assert.equal(agentOf(agent.id).usageLimitReturn?.model, returns);
+        return { state: task.state, returns: returns ?? null };
+      } finally {
+        writeFileSync(heldTurnFile, "release");
+        await deleteAgentsWithWaitingWork();
+        await restart();
+      }
+    });
+
   failing([]);
   const idleAgents = service
     .listAgents()

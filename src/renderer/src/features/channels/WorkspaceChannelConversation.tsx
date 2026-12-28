@@ -1,4 +1,9 @@
-import type { AgentStatus, BrowserTakeoverRequest, CentralAuthUser } from "@openbot/contracts/ipc";
+import {
+  type AgentStatus,
+  type BrowserTakeoverRequest,
+  type CentralAuthUser,
+  sameAgentModelChoice,
+} from "@openbot/contracts/ipc";
 import { createMemo, Show, untrack } from "solid-js";
 import { useNavigation } from "../../navigation";
 import { usePlatform } from "../../platform";
@@ -50,7 +55,7 @@ function useDesktopChannelEnvironment(): Omit<ChannelConversationEnvironment, "c
   const { readerMemberId } = usePresence();
   const { activeServer, hostStatus } = useServers();
   const { userPausedAgentIds } = useAgents();
-  const { approvals, pendingPrompts, usageLimits } = useTurns();
+  const { approvals, pendingPrompts, usageLimits, usageLimitedModels } = useTurns();
   const takeovers = createMemo(() => {
     const requests: BrowserTakeoverRequest[] = [];
     for (const event of Object.values(pendingPrompts()))
@@ -85,6 +90,7 @@ function useDesktopChannelEnvironment(): Omit<ChannelConversationEnvironment, "c
     prompts,
     pausedAgentIds: userPausedAgentIds,
     usageLimits,
+    usageLimited: (choice) => usageLimitedModels().some((held) => sameAgentModelChoice(held, choice)),
   };
 }
 

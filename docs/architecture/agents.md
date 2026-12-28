@@ -2178,7 +2178,10 @@ new provider only stopped for idleness (`ProviderRuntime.wakesAfterIdleStop`), a
 agent chose is saved at once and the CLI starts in the background; a failed start then shows at the next
 message. Any other change waits for the start, and is queued when the agent became busy during that wait
 (#40622, `scripts/opencode-idle-wake-send-e2e.ts`). A
-queued change that fails on an idle agent, such as for a provider that is now off, is removed. A
+queued change that fails on an idle agent, such as for a provider that is now off, is removed. A model that a
+person picks on the usage-limit card waits the same way, with `leaveUsageLimit`: the agent still goes back to its
+own model after the reset, and the change is removed when the limit ends first (#43582). While a change to a model
+with usage left waits, the held messages give the reason `model-change`, not `usage-limit`, and the card is hidden. A
 joined server's client queues the same change on `agent-pending-runtime-v1` (see
 [team-api.md](team-api.md)). An update that also changes other fields, a move to a backup model, a
 request on the released agent route (its released protocol has no `pendingRuntime`), and the

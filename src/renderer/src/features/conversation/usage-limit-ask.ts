@@ -9,6 +9,7 @@ import {
   workspaceAccessEnforced,
 } from "@openbot/contracts/ipc";
 import { toast } from "@openbot/ui";
+import { findModelOption } from "@openbot/ui/components/provider-accounts";
 import type { AgentProfile } from "@openbot/ui/data";
 import {
   type BackupModelOption,
@@ -38,6 +39,7 @@ type UsageLimitAgent = Pick<
   | "backupModels"
   | "usageLimitReturn"
   | "access"
+  | "pendingRuntime"
 >;
 
 const CONTINUE_AFTER_SIGN_IN_MS = 30 * 60_000;
@@ -84,6 +86,14 @@ function modelSource(
   };
 }
 
+export function choiceAfterOtherWork(
+  agent: Pick<UsageLimitAgent, "pendingRuntime"> | null | undefined,
+  limited: (choice: AgentModelChoice) => boolean,
+): AgentModelChoice | undefined {
+  const next = agent?.pendingRuntime;
+  return next && !limited(next) ? next : undefined;
+}
+
 function movesToBackup(agent: UsageLimitAgent, options: readonly BackupModelOption[]): boolean {
   const backupModels = agent.backupModels;
   return (
@@ -101,6 +111,13 @@ export function usageLimitWaitFrom(
     if (!agent || asked || !isKnownAgentProvider(agent.provider)) return undefined;
     const limits = source.usageLimits();
     if (!(agent.id in limits)) return undefined;
+    const next = choiceAfterOtherWork(agent, source.limited);
+    if (next)
+      return {
+        resetsAt: limits[agent.id] ?? null,
+        nextModel:
+          findModelOption(source.modelOptions(), source.providers(), next.provider, next.model)?.name ?? next.model,
+      };
     const own = { ...agent, provider: agent.provider };
     if (movesToBackup(agent, usageLimitAskOptions(own, agent.backupModels, modelSource(source, agent))))
       return undefined;
@@ -119,6 +136,7 @@ export function usageLimitAskFrom(source: UsageLimitAskSource) {
     const provider = agent.provider;
     const limits = source.usageLimits();
     if (!(agent.id in limits) || source.startsOnBackup(agent.id)) return undefined;
+    if (choiceAfterOtherWork(agent, source.limited)) return undefined;
     const resetsAt = limits[agent.id] ?? null;
     const waited = source.waited();
     if (waited[agent.id] === resetsAt && agent.id in waited) return undefined;

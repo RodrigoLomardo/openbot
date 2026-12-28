@@ -2,6 +2,7 @@ import { leadingAddress } from "@openbot/contracts/chat-tag-references";
 import {
   type AgentApproval,
   type AgentEvent,
+  type AgentModelChoice,
   type BrowserTakeoverRequest,
   type CreditsHoldAction,
   channelBrowserAgent,
@@ -23,6 +24,7 @@ import type {
   SendMessageResult,
 } from "../conversation/conversation-types";
 import { readerCanDeleteMessage } from "../conversation/message-delete-access";
+import { choiceAfterOtherWork } from "../conversation/usage-limit-ask";
 import { speechReading } from "../speech/speech-playback";
 import {
   ChannelAboveComposer,
@@ -62,6 +64,7 @@ export interface ChannelConversationEnvironment {
   prompts: () => readonly Extract<AgentEvent, { type: "prompt" }>[];
   pausedAgentIds: () => ReadonlySet<string>;
   usageLimits?: () => Readonly<Record<string, number | null>>;
+  usageLimited?: (choice: AgentModelChoice) => boolean;
   usageLimitCardAgentId?: () => string | undefined;
 }
 
@@ -110,7 +113,16 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
   });
   const limitWaits = createMemo(() => {
     const cardAgentId = env.usageLimitCardAgentId?.();
-    return heldByLimit().filter((wait) => wait.agentId !== cardAgentId);
+    return heldByLimit().flatMap((wait) => {
+      if (wait.agentId === cardAgentId) return [];
+      const agent = channels.agents().find((candidate) => candidate.id === wait.agentId);
+      return [
+        {
+          ...wait,
+          changesModel: Boolean(choiceAfterOtherWork(agent, (choice) => env.usageLimited?.(choice) === true)),
+        },
+      ];
+    });
   });
 
   const convertedEntries = mapArray(entries, (entry) => createMemo(() => channelEntryMessage(entry(), sourceText)), {

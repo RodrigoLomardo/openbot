@@ -6499,7 +6499,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     const runtimeFields = [input.provider, input.model, input.reasoningEffort, input.providerAccountId].some(
       (value) => value !== undefined,
     );
-    const queueable = queueWhileBusy && previous !== undefined && !input.leaveUsageLimit;
+    const queueable = queueWhileBusy && previous !== undefined;
     const runtimeOnly = Object.keys(input).every((key) => RUNTIME_UPDATE_KEYS.has(key));
     const providerBound = Object.keys(input).some((key) => PROVIDER_BOUND_UPDATE_KEYS.has(key));
     const keepsUserChoice =
@@ -6544,6 +6544,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
             reasoningEffort: queuedEffort(
               input.reasoningEffort ?? current.pendingRuntime?.reasoningEffort ?? current.reasoningEffort,
             ),
+            ...(input.leaveUsageLimit ? { leaveUsageLimit: true } : {}),
           }),
         ),
       );
@@ -6551,6 +6552,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     const queued = previous?.pendingRuntime;
     if (
       queueable &&
+      !input.leaveUsageLimit &&
       previous &&
       queued &&
       runtimeFields &&
@@ -6579,7 +6581,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       return yield* queue(
         {
           ...queued,
-          ...(requestedModel ? { model: requestedModel.id } : {}),
+          ...(requestedModel ? { model: requestedModel.id, leaveUsageLimit: undefined } : {}),
           reasoningEffort: queuedEffort(input.reasoningEffort ?? queued.reasoningEffort, queuedModel),
         },
         queuedModel === listedOnQueuedAccount ? {} : pin,
@@ -8009,11 +8011,23 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
           this.#removal.deleting().has(agentId)
         )
           return false;
+        const { provider, model, reasoningEffort, providerAccountId, leaveUsageLimit = false } = queued;
+        if (leaveUsageLimit && this.#usageLimits.mayDrain(agentId)) {
+          yield* this.#store.updateAgent({ agentId, pendingRuntime: null });
+          this.#emit({ type: "agents-changed", agents: this.listAgents() });
+          return true;
+        }
         if (yield* this.#modelMoveWaits(agentId, "next-turn")) return false;
         this.#queuedModelDeadlines.delete(agentId);
-        const { provider, model, reasoningEffort, providerAccountId } = queued;
-        const update = { agentId, provider, model, reasoningEffort, providerAccountId: providerAccountId ?? null };
-        yield* this.#applyAgentUpdate(update, undefined, "next-turn", false, null, true);
+        const update = {
+          agentId,
+          provider,
+          model,
+          reasoningEffort,
+          providerAccountId: providerAccountId ?? null,
+          ...(leaveUsageLimit ? { leaveUsageLimit } : {}),
+        };
+        yield* this.#applyAgentUpdate(update, undefined, "next-turn", false, null, !leaveUsageLimit);
         return true;
       }),
     );
@@ -10557,7 +10571,9 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       case "stopped-turn":
         return { reason: "provider-restart", provider };
       case "usage-limit":
-        return this.#usageLimitWait(run, deliveryId);
+        return run === agent && this.#modelChangeEndsLimit(agent)
+          ? { reason: "model-change" }
+          : this.#usageLimitWait(run, deliveryId);
       case "machine":
         return this.#mailbox.laneActive(agentId, laneId)
           ? null
@@ -10567,6 +10583,11 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       default:
         return null;
     }
+  }
+
+  #modelChangeEndsLimit(agent: AgentSummary): boolean {
+    const next = agent.pendingRuntime;
+    return next !== undefined && this.#runtimeHandoverBusy(agent.id) && !this.#usageLimitHolds(next, agent.id);
   }
 
   #usageLimitWait(run: AgentSummary, deliveryId: string): Extract<ProviderWait, { reason: "usage-limit" }> | null {
