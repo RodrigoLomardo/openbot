@@ -654,7 +654,7 @@ export function MobileChatView({
       olderLoading={conversation?.olderLoading ?? false}
       olderError={conversation?.olderError ?? false}
       loadOlder={loadOlder}
-      focusMessageId={focus?.messageId ?? null}
+      focusMessageId={focus && (focus.unread || canPlaceFocus) ? focus.messageId : null}
       focusUnread={focus?.unread ?? false}
       focusPending={Boolean(focus) && !canPlaceFocus}
       catchingUp={catchingUp}
