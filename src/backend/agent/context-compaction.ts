@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
-import type {
-  AgentContextCategoryUsage,
-  AgentContextCompactionReason,
-  AgentContextState,
-  AgentSummary,
+import {
+  type AgentContextCategoryUsage,
+  type AgentContextCompactionReason,
+  type AgentContextState,
+  type AgentSummary,
+  isContextCompactionSizeProvider,
 } from "@openbot/contracts/ipc";
 import { AGENT_LIST_LIMIT_WITHOUT_LARGE_LISTS } from "@openbot/contracts/team-protocol/large-agent-lists-v1";
 import { sourceText } from "@openbot/i18n/source";
@@ -286,7 +287,7 @@ export class ContextCompaction {
               agentId: agent.id,
               threadId: agent.threadId,
               ...display,
-              usage: this.#currentUsage(session.externalSessionId, display.usage, agent.provider),
+              usage: this.#currentUsage(session.externalSessionId, display.usage, agent.provider, agent.id),
             },
           ]
         : [];
@@ -297,13 +298,19 @@ export class ContextCompaction {
     if (this.#display.size > 0) this.#scheduleUsageChange();
   }
 
+  #sizeFor(provider: AgentClient["provider"], agentId: string | undefined): number | null {
+    const own = agentId && isContextCompactionSizeProvider(provider) ? this.#store.get(agentId)?.compactChatsAt : null;
+    return own ?? this.#compactionSize(provider);
+  }
+
   #currentUsage(
     threadId: string,
     usage: AgentContextState["usage"],
     provider: AgentClient["provider"],
+    agentId: string,
   ): AgentContextState["usage"] {
     return usage && usage.autoCompactAt !== null
-      ? { ...usage, autoCompactAt: this.autoCompactAt(threadId, provider, usage.windowTokens) }
+      ? { ...usage, autoCompactAt: this.autoCompactAt(threadId, provider, usage.windowTokens, agentId) }
       : usage;
   }
 
@@ -324,7 +331,7 @@ export class ContextCompaction {
         const usage =
           display.usage && mode === "handoff"
             ? { ...display.usage, autoCompactAt: null }
-            : this.#currentUsage(session?.externalSessionId ?? threadId, display.usage, agent.provider);
+            : this.#currentUsage(session?.externalSessionId ?? threadId, display.usage, agent.provider, agentId);
         return [{ agentId, threadId, usage, compaction: display.compaction }];
       })
       .slice(0, Math.max(agents.size, AGENT_LIST_LIMIT_WITHOUT_LARGE_LISTS) * INPUT_LIMITS.agentTasks);
@@ -552,9 +559,9 @@ export class ContextCompaction {
     if (this.#display.has(threadId)) this.#usageChanged(threadId);
   }
 
-  autoCompactAt(threadId: string, provider: AgentClient["provider"], contextWindow: number): number {
+  autoCompactAt(threadId: string, provider: AgentClient["provider"], contextWindow: number, agentId?: string): number {
     if (contextWindow <= 0) return CONTEXT_COMPACTION_THRESHOLD;
-    const size = this.#compactionSize(provider) ?? contextWindow;
+    const size = this.#sizeFor(provider, agentId) ?? contextWindow;
     const providerLimit = this.#providerLimits.get(threadId) ?? contextWindow;
     return Math.min(CONTEXT_COMPACTION_THRESHOLD, size / contextWindow, providerLimit / contextWindow);
   }
@@ -569,7 +576,7 @@ export class ContextCompaction {
 
     if (this.#estimating.has(threadId)) return;
 
-    const compactionWindow = compactionWindowFor(contextWindow, provider ? this.#compactionSize(provider) : null);
+    const compactionWindow = compactionWindowFor(contextWindow, provider ? this.#sizeFor(provider, agentId) : null);
     const budget = this.#budgets.get(threadId) ?? unknownBudget();
     budget.usedTokens = usedTokens;
     budget.contextWindow = contextWindow;

@@ -26,6 +26,7 @@ import {
 import { AGENT_BUILTIN_MEMORY_CAPABILITY } from "./agent-builtin-memory-v1";
 import { AGENT_CHANNEL_REQUESTS_CAPABILITY } from "./agent-channel-requests-v1";
 import { AGENT_COLORS_CAPABILITY } from "./agent-colors-v1";
+import { AGENT_COMPACTION_SIZE_CAPABILITY } from "./agent-compaction-size-v1";
 import { AGENT_CREATE_OPERATION_CAPABILITY } from "./agent-create-operation-v1";
 import { AGENT_DEFAULTS_CAPABILITY } from "./agent-defaults-v1";
 import { AGENT_DELETE_PROVIDER_HISTORY_CAPABILITY } from "./agent-delete-provider-history-v1";
@@ -1376,6 +1377,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [GEMINI_LIVE_VOICE_EARLY_ANSWERS_CAPABILITY, V10],
   [STUDIO_APPS_CAPABILITY, V10],
   [MESSAGE_ATTACHMENTS_CAPABILITY, V10],
+  [AGENT_COMPACTION_SIZE_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);
@@ -1392,12 +1394,14 @@ export const TEAM_CLIENT_ONLY_CAPABILITIES: ReadonlySet<string> = new Set<string
   GEMINI_LIVE_VOICE_EARLY_ANSWERS_CAPABILITY,
   MCP_LINK_CHECK_CAPABILITY,
   SKILL_LONG_LISTS_CAPABILITY,
+  CONTEXT_ESTIMATE_CAPABILITY,
 ]);
 export const TEAM_HOST_ONLY_CAPABILITIES: ReadonlySet<string> = new Set<string>([
   OUTLOOK_MCP_CAPABILITY,
   AGENT_AUTO_CONTINUE_CAPABILITY,
   STUDIO_APPS_CAPABILITY,
   EMAIL_ORDER_CAPABILITY,
+  AGENT_COMPACTION_SIZE_CAPABILITY,
 ]);
 export const TEAM_HOST_CAPABILITIES: readonly TeamCurrentCapability[] = TEAM_CURRENT_CAPABILITIES.filter(
   (capability) => !TEAM_CLIENT_ONLY_CAPABILITIES.has(capability),
