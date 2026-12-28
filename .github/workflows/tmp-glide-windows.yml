@@ -1,0 +1,51 @@
+name: Temporary Glide Windows test
+on:
+  push:
+    branches: [t3/tmp-glide-windows]
+permissions:
+  contents: read
+jobs:
+  driver:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: ignore-scripts
+      - name: Driver
+        shell: bash
+        run: bun scripts/install-cua-driver.ts win32 x64
+      - name: Real apps
+        shell: bash
+        timeout-minutes: 6
+        run: bun scripts/tmp-glide/windows.ts
+      - name: Mock Glide
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 6
+        run: bun scripts/screen-assistant-e2e.ts
+      - name: Client computer
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 4
+        run: bun scripts/client-computer-use-e2e.ts
+      - name: Locked screen
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 4
+        run: bun scripts/computer-use-locked-screen-e2e.ts
+      - name: Stop
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 4
+        run: bun scripts/computer-use-stop-e2e.ts
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: glide-windows
+          path: .openbot-build/
+          include-hidden-files: true
+          if-no-files-found: warn
