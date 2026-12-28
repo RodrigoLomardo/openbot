@@ -141,6 +141,7 @@ type Verdict =
       alreadyApproved?: boolean;
       waitsForUser?: boolean;
       stepNeedsFrom?: string;
+      leftNow?: string;
       otherSubject?: boolean;
       workVerb?: string;
       onlyFeedback?: boolean;
@@ -4047,7 +4048,7 @@ try {
     });
   }
 
-  const releaseRoutine = (agentId: string, active: boolean) =>
+  const releaseRoutine = (agentId: string, active: boolean, endsAt?: string) =>
     current.service.createRoutine(
       {
         agentId,
@@ -4056,6 +4057,7 @@ try {
         active,
         timezone: "UTC",
         schedule: { kind: "custom", expression: "0 5 1 1 *" },
+        ...(endsAt ? { endsAt } : {}),
       },
       { recordConversationEvent: false },
     );
@@ -4110,7 +4112,24 @@ try {
       ],
     );
     assert.equal(other.notes[1], true, "Work that the routine does not do continues.");
-    return { turns: [waited.notes, planned.notes, other.notes] };
+    const partLeft = await asksWithRoutine(
+      agent.id,
+      "Release the export fix, and write the release note now.",
+      { verdict: "waiting", leftNow: "Write the release note." },
+      [...saysRoutineWaits(1), { steps: [], commands: ["write note"], answer: "The release note is written." }],
+    );
+    assert.equal(partLeft.notes[1], true, "A part that the agent can do now continues while another part waits.");
+    return { turns: [waited.notes, planned.notes, other.notes, partLeft.notes] };
+  });
+
+  await check("a routine with no run before its end time does not let the finish check wait", async () => {
+    const agent = await createAgent("Ender");
+    releaseRoutine(agent.id, true, new Date(Date.now() + 60_000).toISOString());
+    const asked = await asksWithRoutine(agent.id, "Release the export fix.", { verdict: "done" }, saysRoutineWaits(1));
+    assert.equal(asked.checks.length, 1);
+    assert.ok(!asked.checks[0]?.text.includes(ROUTINE_LINE), "The check does not count the routine.");
+    assert.ok(!asked.checks[0]?.text.includes('|"waiting"'), "The check cannot answer waiting.");
+    return { checks: asked.checks.length };
   });
 
   await check("a paused routine and the routine of a run do not let the finish check wait", async () => {
@@ -4287,7 +4306,7 @@ try {
     const checks = loggedChecks().length;
     const id = await send(
       agent.id,
-      `Fix the parser. ${verdicts({ verdict: "continue", missing: "Run the parser tests." })} ${plan(
+      `Fix the parser. ${verdicts({ verdict: "continue", missing: "Run the tests of the parser." })} ${plan(
         { steps: [], answer: "I'm running the tests now." },
         { steps: [], commands: ["run parser tests"], answer: "The parser tests pass." },
       )}`,

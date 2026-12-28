@@ -2376,15 +2376,18 @@ run opened counts for the main chat and for the thread of the routine, because t
 the main chat (#40604). This rule is only for the finish check: `AgentWaits.#requestChatOf` still decides
 where a wake goes. The check gets the note and the request of each open wait, so work that no wait covers
 continues.
-For a request from a person, the check also gets the active routines of the agent (`RoutineScheduler.workingRoutines`):
-the name, the start and the task of the 6 that changed last. While a teammate, a thread or a workflow run still works,
-it does not get them: it can answer "waiting" already, and the list made that answer less reliable. It can then answer "waiting" for a part that the agent
-cannot do now and that a routine does on a later run. The turn ends with no extra line, also with an open plan
-step. Before, the check knew a routine only when the last turn used a routine tool, so the agent said again and again
-that it waits, and then the chat showed the stop line while the routine did the work (#40479). The task is
-necessary: without it, the check cannot see that a routine does other work. A paused routine, and one that OpenBot
-runs less often because it fails, do not count. A routine run does not get the list, because it would wait for its own
-next run.
+For a request from a person, the check also gets the active routines of the agent
+(`RoutineScheduler.workingRoutines`): the name, the start and the task of at most 6, first the ones that the request
+or the answer names, then the ones that changed last. It can then answer "waiting" for a part that the agent cannot do
+now and that a routine does on a later run. The turn ends with no extra line, also with an open plan step. Before, the
+check knew a routine only when the last turn used a routine tool, so the agent said again and again that it waits, and
+then the chat showed the stop line while the routine did the work (#40479). The task is necessary: without it, the
+check cannot see that a routine does other work. The question `leftNow` asks for a part that the agent can do now and
+that no routine does. When the check names one, the agent continues on it, also with a "waiting" verdict: a rule in
+words alone was not reliable, and the turn then ended with work left and no message. A paused routine, one with no run
+before its end time, and one that OpenBot runs less often because it fails do not count. A routine run does not get
+the list, because it would wait for its own next run. While a teammate, a thread or a workflow run still works, the
+check also gets no list: it can answer "waiting" already, and the list made that answer less reliable.
 
 The user can turn all of this off for one agent: "Continue unfinished work" in the agent settings, Advanced
 (`autoContinue`, on by default, #13789). `#continuesAlone` in `turn-lifecycle.ts` reads it when a turn ends. When it

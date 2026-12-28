@@ -910,7 +910,7 @@ export class RoutineScheduler implements RoutineDueSource {
 
   workingRoutines(agentId: string): FinishCheckRoutine[] {
     return this.listRecordsFor(agentId)
-      .filter((routine) => routine.active && !("failureHold" in routine) && !routineEndReached(routine))
+      .filter((routine) => routine.active && !("failureHold" in routine) && hasLaterRun(routine))
       .map(({ name, instruction, timezone, trigger }) => ({
         name,
         task: instruction,
@@ -2807,6 +2807,12 @@ function failureHoldOf(routine: HeldRoutine, streak: RoutineFailureStreak, now: 
           new Date(Date.parse(holdUntil) - 1),
         ).nextRunAt.toISOString();
   return { state: "slowed", ...shown, nextAt };
+}
+
+function hasLaterRun(routine: OwnedRoutineRecord): boolean {
+  if (routineEndReached(routine)) return false;
+  if (routine.endsAt === undefined || routine.trigger.kind !== "schedule") return true;
+  return Date.parse(routine.trigger.nextRunAt) < Date.parse(routine.endsAt);
 }
 
 function routineEndReached(routine: OwnedRoutineRecord): boolean {

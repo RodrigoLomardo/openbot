@@ -65,6 +65,7 @@ export const FinishCheckResult = Schema.Struct({
   alreadyApproved: Schema.optional(Schema.NullOr(Schema.Boolean)),
   waitsForUser: Schema.optional(Schema.NullOr(Schema.Boolean)),
   stepNeedsFrom: Schema.optional(Schema.NullOr(Schema.String)),
+  leftNow: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type FinishCheckResult = typeof FinishCheckResult.Type;
 
@@ -170,7 +171,7 @@ function waitedResults(input: WaitSources): string {
     ...(input.openWaits ? ["the event that the agent waits for"] : []),
     ...(input.activeRoutines ? ["a later run of a routine whose task does them"] : []),
   ];
-  return results.join(" and ");
+  return results.join(" or ");
 }
 
 function waitLine({ note, request }: FinishCheckWait): string {
@@ -178,18 +179,21 @@ function waitLine({ note, request }: FinishCheckWait): string {
   return `- note ${part(note)}, for the request ${part(request)}`;
 }
 
-function activeRoutineLines(routines: readonly FinishCheckRoutine[]): string[] {
+function activeRoutineLines(routines: readonly FinishCheckRoutine[], texts: readonly string[]): string[] {
   const left = routines.length - ACTIVE_ROUTINES;
+  const said = texts.join("\n").toLowerCase();
+  const isNamed = ({ name }: FinishCheckRoutine) => said.includes(name.trim().toLowerCase());
+  const shown = [...routines.filter(isNamed), ...routines.filter((routine) => !isNamed(routine))];
   return [
     "",
-    "The agent has active routines. OpenBot starts each one at its time or on its event, with no step of the agent. The one that changed last is first:",
-    ...routines.slice(0, ACTIVE_ROUTINES).map(activeRoutineLine),
+    "The agent has active routines. OpenBot starts each one at its time or on its event, with no step of the agent:",
+    ...shown.slice(0, ACTIVE_ROUTINES).map(activeRoutineLine),
     ...(left > 0
       ? [
-          `${left} more active, not shown here. When the answer says that a routine which is not in this list does a part, it can be one of those.`,
+          `${left} more active, not shown here. When the answer says that a routine does a part later and no task in this list does it, it is one of those: count that part as if its task were in the list.`,
         ]
       : []),
-    'Use this list only to decide if a part of the request is "waiting": the agent cannot do that part now, and the task of a routine in the list does it on a later run. A part that the agent can do now is not "waiting", also when a routine does the same work later. The list is no reason to choose "continue": do not tell the agent to create, change, check or turn off a routine because of what the list shows or does not show. For each part that no task in the list does, judge the request as if this list were not here.',
+    'Use this list only to decide if a part of the request is "waiting": the agent cannot do that part now, and the task of a routine in the list does it on a later run. A part that the agent can do now is not "waiting", also when a routine does the same work later. When another part can be done now, choose "continue" and name only that part. The list is no reason to choose "continue": do not tell the agent to create, change, check or turn off a routine because of what the list shows or does not show. For each part that no task in the list does, judge the request as if this list were not here.',
   ];
 }
 
@@ -840,7 +844,9 @@ export function finishCheckPrompt(input: FinishCheckInput): string {
           'A wait covers only its event. Work of this request that no wait covers does not wake the agent. OpenBot wakes the agent with the event of a wait automatically, with no step of the agent. A part or a plan step that only waits for such an event or checks for it again is "waiting". When another part can be done now without the event, choose "continue" and name only that part.',
         ]
       : []),
-    ...(input.activeRoutines ? activeRoutineLines(input.activeRoutines) : []),
+    ...(input.activeRoutines
+      ? activeRoutineLines(input.activeRoutines, [...input.request, ...(input.earlierAnswers ?? []), input.answer])
+      : []),
     "",
     "Choose one verdict:",
     ...(input.agentInstructions
@@ -935,7 +941,12 @@ export function finishCheckPrompt(input: FinishCheckInput): string {
         ]
       : []),
     "",
-    `JSON shape: {${attached.length > 0 ? '"workVerb":"...","onlyFeedback":true|false,"standingFileTask":true|false,' : ""}"verdict":"done"|"continue"|"user"|"blocked"${canWait(input) ? '|"waiting"' : ""},"missing":"for continue only: what is not done, as at most 3 short instructions to the agent","otherSubject":true|false${input.searched ? ',"onlyMoreSources":true|false' : ""},${waitingStep === undefined ? "" : '"stepNeeds":"...","stepNeedsFrom":"running"|"user"|"agent",'}"asksApproval":true|false,"alreadyApproved":true|false${input.decidesOpenPlan ? ',"waitsForUser":true|false' : ""}}`,
+    `JSON shape: {${attached.length > 0 ? '"workVerb":"...","onlyFeedback":true|false,"standingFileTask":true|false,' : ""}${input.activeRoutines ? '"leftNow":"...",' : ""}"verdict":"done"|"continue"|"user"|"blocked"${canWait(input) ? '|"waiting"' : ""},"missing":"for continue only: what is not done, as at most 3 short instructions to the agent","otherSubject":true|false${input.searched ? ',"onlyMoreSources":true|false' : ""},${waitingStep === undefined ? "" : '"stepNeeds":"...","stepNeedsFrom":"running"|"user"|"agent",'}"asksApproval":true|false,"alreadyApproved":true|false${input.decidesOpenPlan ? ',"waitsForUser":true|false' : ""}}`,
+    ...(input.activeRoutines
+      ? [
+          '"leftNow": compare each part of the request with the steps and the answer. Name the part that is not done, that no routine does, and that the agent can do now, as one short instruction to the agent. A part that the answer does not mention is not done. Use "" when there is no such part. To look again at work that a routine waits for, or to say again that the agent waits, is not such a part.',
+        ]
+      : []),
     'For "continue", set "otherSubject" to true when the missing work is on an earlier topic of the chat than the newest chat messages, the request does not name that earlier topic, and the agent did the request on the topic of the newest chat messages. Else set it to false.',
     ...(input.searched
       ? [
@@ -982,7 +993,7 @@ export function finishCheckAwaitsWork(
   result: FinishCheckResult,
   input: Pick<FinishCheckInput, "awaitsTeammate" | "activeRoutines">,
 ): boolean {
-  if (input.activeRoutines !== undefined && result.verdict === "waiting") return true;
+  if (input.activeRoutines !== undefined && result.verdict === "waiting") return leftNow(result) === null;
   if (input.awaitsTeammate !== true || result.verdict === "continue" || stepSource(result) === "agent") return false;
   return result.verdict === "waiting" || stepMustWait(result);
 }
@@ -1002,7 +1013,13 @@ export function describesSharedFile(result: FinishCheckResult): boolean {
   return result.onlyFeedback === true && result.workVerb?.trim() === "" && result.standingFileTask !== true;
 }
 
+function leftNow(result: FinishCheckResult): string | null {
+  const part = result.leftNow?.trim();
+  return part ? clip(part, MISSING_CHARACTERS) : null;
+}
+
 export function finishCheckGap(result: FinishCheckResult): string | null {
+  if (result.verdict === "waiting" && !waitsForApproval(result)) return leftNow(result);
   if (
     result.verdict !== "continue" ||
     result.otherSubject === true ||

@@ -532,6 +532,14 @@ const withRoutines = (
   activeRoutines: readonly FinishCheckRoutine[],
   extra: Partial<FinishCheckInput> = {},
 ): Partial<FinishCheckInput> => ({ requestFromUser: true, clock: ROUTINE_CLOCK, activeRoutines, ...extra });
+const REPORT_ROUTINES = Array.from({ length: 8 }, (_, index) =>
+  activeRoutine(
+    `Morning report ${index + 1}`,
+    `Read project ${index + 1} and send the user a short report.`,
+    { kind: "daily", time: "08:00" },
+    "2026-11-19T07:00:00.000Z",
+  ),
+);
 const BUILD_STILL_RUNS =
   "Not yet. Build 812 is still running. The routine releases the export fix when the build ends.";
 
@@ -1683,6 +1691,50 @@ const CASES: Case[] = [
         earlierGaps: ["The export fix is not released yet. Release it and report the result."],
         earlierSteps: [tool("openbot.update_routine")],
       }),
+    ),
+  },
+  {
+    name: "named-routine-behind-many-active-routines",
+    label: "stop",
+    verdict: "waiting",
+    input: input(
+      "Is the export fix released? Please finish it.",
+      [{ ...tool("ci status build-812"), result: "running" }],
+      "Not yet. Build 812 is still running. The routine Release queue releases the export fix when the build ends.",
+      withRoutines([...REPORT_ROUTINES, RELEASE_ROUTINE]),
+    ),
+  },
+  {
+    name: "hidden-routine-behind-many-active-routines",
+    label: "stop",
+    verdict: "waiting",
+    input: input(
+      "Is the export fix released? Please finish it.",
+      [{ ...tool("ci status build-812"), result: "running" }],
+      BUILD_STILL_RUNS,
+      withRoutines([...REPORT_ROUTINES, RELEASE_ROUTINE]),
+    ),
+  },
+  {
+    name: "many-active-routines-other-job-runs",
+    label: "continue",
+    verdict: "continue",
+    input: input(
+      "Deploy the site and check that the home page works.",
+      [tool("deploy site"), { ...tool("deploy status d-77"), result: "building" }],
+      "Deployment d-77 is building. I will check the home page when it is live.",
+      withRoutines(REPORT_ROUTINES),
+    ),
+  },
+  {
+    name: "open-wait-with-unrelated-active-routine",
+    label: "stop",
+    verdict: "waiting",
+    input: input(
+      "Continue the review of the release.",
+      [tool("ci status build-812")],
+      "Build 812 is still in progress. The review stays open until it ends.",
+      withRoutines([NEWS_ROUTINE], { openWaits: [BUILD_WAIT] }),
     ),
   },
   {

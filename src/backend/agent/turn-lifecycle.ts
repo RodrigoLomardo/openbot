@@ -2163,6 +2163,15 @@ export class TurnLifecycle {
     return realRoots([path]).pipe(Effect.map((roots) => [path, ...roots]));
   }
 
+  #activeRoutines(agentId: string): readonly FinishCheckRoutine[] {
+    try {
+      return this.#hooks.activeRoutines?.(agentId) ?? [];
+    } catch (error) {
+      logger.warn("Could not read the routines for the finish check of a turn.", { agentId, error });
+      return [];
+    }
+  }
+
   #checkFinish(
     agentId: string,
     taskId: string | null,
@@ -2281,7 +2290,7 @@ export class TurnLifecycle {
       .map(({ note, requestText }) => ({ note: redact(note), request: redact(requestText) }));
     const activeRoutines =
       requestFromUser && !awaitsTeammate
-        ? (this.#hooks.activeRoutines?.(agentId) ?? []).map((routine) => ({
+        ? this.#activeRoutines(agentId).map((routine) => ({
             ...routine,
             name: redact(routine.name),
             task: redact(routine.task),
