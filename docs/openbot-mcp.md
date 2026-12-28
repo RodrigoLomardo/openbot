@@ -109,6 +109,8 @@ When one account owns two or more servers, the owner or an admin of those server
   desktop and phone apps, the row changes when the app can read that server again. The web client can
   read only the server that is open, so it shows this text for each saved link. It cannot change the
   other server: use the desktop or phone app to link or unlink both.
+- With 3 or 4 servers, the panel shows a row for each pair. A pair has no row while the app can read
+  neither of its two servers.
 - When a server is offline while you turn on the switch, only the other server saves the link. When it is
   online again and the row shows **Not linked**, turn on the switch again.
 - In `list_mcp_servers`, the field `serverLink` tells agents that an entry is a linked server.

@@ -16,7 +16,7 @@ export type ServerLinkNode = {
   asleep: boolean;
 };
 
-export type ServerLinkState = "off" | "linking" | "linked" | "waiting" | "ineligible" | "unverified";
+export type ServerLinkState = "off" | "linking" | "linked" | "waiting" | "ineligible" | "unverified" | "unknown";
 
 export interface ServerLinksProps {
   servers: readonly ServerLinkNode[];
@@ -232,13 +232,16 @@ export function ServerLinks(props: ServerLinksProps) {
   const center = () => (hub() ? point(0) : centroid(layout().points));
   const pairs = (): Pair[] =>
     props.servers.flatMap((a, i) =>
-      props.servers.slice(i + 1).map((b, j) => ({
-        a,
-        b,
-        from: point(i),
-        to: point(i + j + 1),
-        key: pairKey(a.id, b.id),
-      })),
+      props.servers
+        .slice(i + 1)
+        .map((b, j) => ({
+          a,
+          b,
+          from: point(i),
+          to: point(i + j + 1),
+          key: pairKey(a.id, b.id),
+        }))
+        .filter((pair) => props.state(pair.a.id, pair.b.id) !== "unknown"),
     );
   const touchesHere = (pair: Pair) => pair.a.id === here()?.id || pair.b.id === here()?.id;
   const drawn = () =>

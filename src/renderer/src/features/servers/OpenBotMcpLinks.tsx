@@ -130,6 +130,8 @@ export function OpenBotMcpLinks(props: {
     if (!firstHost || !secondHost) return "off";
     const firstLinks = linksOf(first);
     const secondLinks = linksOf(second);
+    const readFailed = view.hosts[first] === "none" || view.hosts[second] === "none";
+    if (!firstLinks && !secondLinks && readFailed) return "unknown";
     const forward = firstLinks?.links.includes(secondHost) ?? null;
     const backward = secondLinks?.links.includes(firstHost) ?? null;
     const issues = [
