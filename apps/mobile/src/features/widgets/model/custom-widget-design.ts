@@ -660,27 +660,79 @@ function share(total: number, fixed: number, count: number): number {
   return count > 0 ? Math.max(0, (total - fixed) / count) : 0;
 }
 
-function place(node: DesignNode, width: number, height: number): void {
+function shareLevel(least: number[], total: number, tight: boolean): number {
+  const level = share(total, 0, least.length);
+  const held = least.filter((value) => (tight ? value < level : value > level));
+  if (held.length === 0) return level;
+  const open = least.filter((value) => !held.includes(value));
+  return shareLevel(
+    open,
+    held.reduce((rest, value) => rest - value, total),
+    tight,
+  );
+}
+
+function shareOut(least: number[], total: number): number[] {
+  const tight = least.reduce((sum, value) => sum + value, 0) > total;
+  const level = shareLevel(least, total, tight);
+  return least.map((value) => (tight ? Math.min(value, level) : Math.max(value, level)));
+}
+
+function gapsOf(node: DesignStack): number {
+  return node.spacing * Math.max(0, node.children.length - 1);
+}
+
+export function designContentHeight(node: DesignNode, width: number): number {
+  if (node.type === "spacer") return node.axis === "v" ? node.size : 0;
+  if (node.type === "text") {
+    const needed = Math.max(1, Math.ceil(node.w / Math.max(1, width)));
+    return node.line * (node.lines > 0 ? Math.min(needed, node.lines) : needed);
+  }
+  if (node.type !== "stack") return node.flexV ? 0 : node.h;
+  const innerW = node.w - node.padding * 2;
+  const heights = node.children.map((child) => designContentHeight(child, node.axis === "h" ? child.w : innerW));
+  const content =
+    node.axis === "v" ? heights.reduce((sum, value) => sum + value, gapsOf(node)) : Math.max(0, ...heights);
+  return content + node.padding * 2;
+}
+
+function placeWidths(node: DesignNode, width: number): void {
   if (node.type === "text") return;
   node.w = Math.max(0, Math.round(node.flexH ? width : Math.min(node.w, width)));
-  node.h = Math.max(0, Math.round(node.flexV ? height : Math.min(node.h, height)));
   if (node.type !== "stack") return;
   const innerW = node.w - node.padding * 2;
+  if (node.axis !== "h") {
+    for (const child of node.children) placeWidths(child, innerW);
+    return;
+  }
+  const fixed = node.children.filter((child) => !child.flexH).reduce((sum, child) => sum + child.w, 0);
+  const each = share(innerW - gapsOf(node), fixed, node.children.filter((child) => child.flexH).length);
+  for (const child of node.children) placeWidths(child, child.flexH ? each : Math.min(child.w, innerW));
+}
+
+function placeHeights(node: DesignNode, height: number): void {
+  if (node.type === "text") return;
+  node.h = Math.max(0, Math.round(node.flexV ? height : Math.min(node.h, height)));
+  if (node.type !== "stack") return;
   const innerH = node.h - node.padding * 2;
-  const gaps = node.spacing * Math.max(0, node.children.length - 1);
-  if (node.axis === "v") {
-    const fixed = node.children.filter((child) => !child.flexV).reduce((sum, child) => sum + child.h, 0);
-    const each = share(innerH - gaps, fixed, node.children.filter((child) => child.flexV).length);
-    for (const child of node.children) place(child, innerW, child.flexV ? each : Math.min(child.h, innerH));
+  if (node.axis !== "v") {
+    for (const child of node.children) placeHeights(child, innerH);
     return;
   }
-  if (node.axis === "h") {
-    const fixed = node.children.filter((child) => !child.flexH).reduce((sum, child) => sum + child.w, 0);
-    const each = share(innerW - gaps, fixed, node.children.filter((child) => child.flexH).length);
-    for (const child of node.children) place(child, child.flexH ? each : Math.min(child.w, innerW), innerH);
-    return;
-  }
-  for (const child of node.children) place(child, innerW, innerH);
+  const innerW = node.w - node.padding * 2;
+  const flexible = node.children.filter((child) => child.flexV);
+  const fixed = node.children.filter((child) => !child.flexV).reduce((sum, child) => sum + child.h, gapsOf(node));
+  const shares = shareOut(
+    flexible.map((child) => designContentHeight(child, innerW)),
+    innerH - fixed,
+  );
+  for (const child of node.children)
+    placeHeights(child, child.flexV ? (shares.shift() ?? 0) : Math.min(child.h, innerH));
+}
+
+function place(node: DesignNode, width: number, height: number): void {
+  placeWidths(node, width);
+  placeHeights(node, height);
 }
 
 function artPair(plan: DesignArtPlan, make: (dark: boolean) => CustomWidgetArtSpec): DesignArt | null {

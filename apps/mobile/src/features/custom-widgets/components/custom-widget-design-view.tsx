@@ -27,6 +27,7 @@ import {
   type DesignStack,
   designBarRects,
   designChartPoints,
+  designContentHeight,
   designPaintIsGradient,
   designRingStroke,
 } from "@/features/widgets/model/custom-widget-design";
@@ -64,7 +65,14 @@ function flexStyle(node: DesignNode, parent: DesignAxis): ViewStyle {
       ...(node.flexV ? { alignSelf: "stretch" } : {}),
     };
   return {
-    ...(node.flexV ? { flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 0 } : { flexShrink: 0 }),
+    ...(node.flexV
+      ? {
+          flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: 0,
+          minHeight: node.type === "stack" ? designContentHeight(node, node.w) : 0,
+        }
+      : { flexShrink: 0 }),
     ...(node.flexH ? { alignSelf: "stretch" } : {}),
   };
 }
