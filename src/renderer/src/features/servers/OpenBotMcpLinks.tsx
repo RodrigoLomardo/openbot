@@ -74,12 +74,15 @@ export function OpenBotMcpLinks(props: {
 
   const latestReads = new Map<string, number>();
 
-  async function refresh(servers: readonly LinkServer[]) {
+  const serverById = (id: string) => props.servers.find((server) => server.id === id);
+
+  async function refresh(ids: readonly string[]) {
     const results = await Promise.all(
-      servers.map(async (server) => {
-        const order = (latestReads.get(server.id) ?? 0) + 1;
-        latestReads.set(server.id, order);
-        return { id: server.id, order, value: asleep(server) ? "asleep" : await read(server.id) } as const;
+      ids.map(async (id) => {
+        const order = (latestReads.get(id) ?? 0) + 1;
+        latestReads.set(id, order);
+        const server = untrack(() => serverById(id));
+        return { id, order, value: server && asleep(server) ? "asleep" : await read(id) } as const;
       }),
     );
     setView((state) => {
@@ -99,7 +102,7 @@ export function OpenBotMcpLinks(props: {
       readConnections.set(server.id, connectionOf(server));
       return true;
     });
-    if (changed.length) void refresh(changed);
+    if (changed.length) void refresh(changed.map((server) => server.id));
   });
 
   const nodes = createMemo((): ServerLinkNode[] => {
@@ -145,8 +148,6 @@ export function OpenBotMcpLinks(props: {
     return secondHost && linksOf(first)?.links.includes(secondHost) ? first : second;
   };
 
-  const serverById = (id: string) => props.servers.find((server) => server.id === id);
-
   async function change(first: string, second: string, on: boolean) {
     const a = serverById(first);
     const b = serverById(second);
@@ -175,7 +176,7 @@ export function OpenBotMcpLinks(props: {
         if (on) break;
       }
     }
-    await refresh([a, b].filter((server) => server.id !== props.serverId));
+    await refresh([a.id, b.id].filter((id) => id !== props.serverId));
     if (first === props.serverId || second === props.serverId) {
       const own = await read(props.serverId);
       if (own !== "none")
