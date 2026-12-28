@@ -848,7 +848,7 @@ function withAlpha(color: string, alpha: string): string {
   return /^#[0-9a-f]{6}$/iu.test(color) ? `${color}${alpha}` : color;
 }
 
-function tableWordEms(word: string): number {
+function tableWordEms(word: string) {
   let total = 0;
   for (const letter of graphemes(word)) {
     total += TABLE_WORD_CAPITAL.test(letter) ? TABLE_WORD_CAPITAL_WIDTH : TABLE_WORD_LETTER_WIDTH;

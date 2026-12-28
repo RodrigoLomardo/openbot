@@ -61,6 +61,7 @@ function decodeHealth(value: unknown): Record<string, SavedHealthValues> {
 }
 
 let cacheGeneration = 0;
+let invalidationGeneration = 0;
 let loadingDir: string | null = null;
 let ioQueue: Promise<void> = Promise.resolve();
 
@@ -114,11 +115,11 @@ export function loadSavedCustomWidgets(dir: string): void {
     return;
   }
   loadingDir = dir;
-  const expected = cacheGeneration;
+  const expected = invalidationGeneration;
   enqueueCacheIo(async () => {
-    if (cacheGeneration !== expected || loadingDir !== dir) return;
+    if (invalidationGeneration !== expected || loadingDir !== dir) return;
     const loaded = await readCacheAsync(file);
-    if (cacheGeneration !== expected || loadingDir !== dir) return;
+    if (invalidationGeneration !== expected || loadingDir !== dir) return;
     loadingDir = null;
     useSavedCustomWidgets.setState({ ...loaded, loadedFrom: dir });
   });
@@ -147,9 +148,9 @@ function update(dir: string, change: (current: SavedCustomWidgets) => SavedCusto
   if (customWidgetDataLocked()) return;
   if (useSavedCustomWidgets.getState().loadedFrom !== dir) {
     loadSavedCustomWidgets(dir);
-    const expected = cacheGeneration;
+    const expected = invalidationGeneration;
     enqueueCacheIo(async () => {
-      if (cacheGeneration !== expected || useSavedCustomWidgets.getState().loadedFrom !== dir) return;
+      if (invalidationGeneration !== expected || useSavedCustomWidgets.getState().loadedFrom !== dir) return;
       applyUpdate(dir, change);
     });
     return;
@@ -225,6 +226,7 @@ export function chooseAndroidCustomWidget(dir: string, key: string): void {
 }
 
 export function deleteSavedCustomWidgets(dir: string): void {
+  invalidationGeneration += 1;
   cacheGeneration += 1;
   loadingDir = null;
   useSavedCustomWidgets.setState({ ...EMPTY, loadedFrom: dir });
