@@ -58,6 +58,10 @@ function colorOf(paint: DesignPaint, dark: boolean): string {
   return (dark ? paint.dark : paint.light)[0] ?? (dark ? "#FFFFFF" : "#000000");
 }
 
+function holdsContentHeight(node: DesignNode): boolean {
+  return node.type === "stack" && node.flexV && node.h < designContentHeight(node, node.w) + 1;
+}
+
 function flexStyle(node: DesignNode, parent: DesignAxis): ViewStyle {
   if (parent === "h")
     return {
@@ -65,13 +69,9 @@ function flexStyle(node: DesignNode, parent: DesignAxis): ViewStyle {
       ...(node.flexV ? { alignSelf: "stretch" } : {}),
     };
   return {
-    ...(node.flexV
-      ? {
-          flexGrow: 1,
-          flexShrink: 1,
-          flexBasis: 0,
-          minHeight: node.type === "stack" ? Math.min(designContentHeight(node, node.w), node.h) : 0,
-        }
+    ...(holdsContentHeight(node) ? { height: node.h } : {}),
+    ...(node.flexV && !holdsContentHeight(node)
+      ? { flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 0 }
       : { flexShrink: 0 }),
     ...(node.flexH ? { alignSelf: "stretch" } : {}),
   };

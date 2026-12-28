@@ -158,15 +158,17 @@ function customWidgetLayout(
       }
       return widthsUpTo(Math.floor(limit));
     };
-    const naturalHeight = (node: DesignNode, w: number): number => {
+    const drawnLine = (node: { size: number; line: number }) => Math.max(node.line, Math.ceil(node.size * 1.36));
+    const naturalHeight = (node: DesignNode, w: number, drawn = false): number => {
       if (node.type === "spacer") return node.axis === "v" ? node.size : 0;
       if (node.type === "text") {
         const needed = Math.max(1, Math.ceil(node.w / Math.max(1, w)));
-        return node.line * (node.lines > 0 ? Math.min(needed, node.lines) : needed);
+        return (drawn ? drawnLine(node) : node.line) * (node.lines > 0 ? Math.min(needed, node.lines) : needed);
       }
+      if (node.type === "date" && drawn) return drawnLine(node);
       if (node.type !== "stack") return node.flexV ? 0 : node.h;
       const widths = widthsOf(node, w);
-      const heights = node.children.map((child, index) => naturalHeight(child, widths[index] ?? 0));
+      const heights = node.children.map((child, index) => naturalHeight(child, widths[index] ?? 0, drawn));
       const content =
         node.axis === "v" ? heights.reduce((sum, value) => sum + value, gapsOf(node)) : Math.max(0, ...heights);
       return content + node.padding * 2;
@@ -185,7 +187,7 @@ function customWidgetLayout(
     const slotsOf = (node: DesignStack, slot: Slot, split: boolean): Slot[] => {
       const innerH = Math.max(0, slot.h - node.padding * 2);
       const widths = widthsOf(node, slot.w);
-      const heights = node.children.map((child, index) => naturalHeight(child, widths[index] ?? 0));
+      const heights = node.children.map((child, index) => naturalHeight(child, widths[index] ?? 0, child.flexV));
       const least = heights.filter((_, index) => node.children[index]?.flexV);
       const fixedH = heights.reduce(
         (sum, value, index) => sum + (node.children[index]?.flexV ? 0 : value),
