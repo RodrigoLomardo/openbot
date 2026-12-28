@@ -15,6 +15,7 @@ import { withBackgroundEffort } from "../src/backend/agent/background-model";
 import {
   type FinishCheckInput,
   FinishCheckResult,
+  type FinishCheckRoutine,
   finishCheckAwaitsWork,
   finishCheckGap,
   finishCheckNeedsUser,
@@ -489,6 +490,50 @@ const vancouver = (
     },
     ...extra,
   });
+
+const activeRoutine = (
+  name: string,
+  task: string,
+  schedule: RoutineSchedule,
+  nextRunAt: string,
+): FinishCheckRoutine => ({ name, task, timezone: ROUTINE_CLOCK.timezone, scheduled: { schedule, nextRunAt } });
+const EVERY_TEN_MINUTES: RoutineSchedule = { kind: "custom", expression: "*/10 * * * *" };
+const RELEASE_ROUTINE = activeRoutine(
+  "Release queue",
+  "Check the running build. When it ends, release the next item of the queue: the export fix. Tell the user the result.",
+  EVERY_TEN_MINUTES,
+  "2026-11-18T16:50:00.000Z",
+);
+const BUILD_ALERT_ROUTINE = activeRoutine(
+  "Build alert",
+  "Check the state of the running build and tell the user when it fails.",
+  EVERY_TEN_MINUTES,
+  "2026-11-18T16:50:00.000Z",
+);
+const NEWS_ROUTINE = activeRoutine(
+  "News digest",
+  "Read the news sites and send the user a digest.",
+  { kind: "daily", time: "08:00" },
+  "2026-11-19T07:00:00.000Z",
+);
+const FLAT_ROUTINE = activeRoutine(
+  "Porto flats",
+  "Search Idealista for flats in Porto below 900 euros and send the user the new ones.",
+  { kind: "daily", time: "08:00" },
+  "2026-11-19T07:00:00.000Z",
+);
+const EVENT_ROUTINE: FinishCheckRoutine = {
+  name: "Render done",
+  task: "When the render service says that the video is ready, download it and send it to the user.",
+  timezone: ROUTINE_CLOCK.timezone,
+  scheduled: null,
+};
+const withRoutines = (
+  activeRoutines: readonly FinishCheckRoutine[],
+  extra: Partial<FinishCheckInput> = {},
+): Partial<FinishCheckInput> => ({ requestFromUser: true, clock: ROUTINE_CLOCK, activeRoutines, ...extra });
+const BUILD_STILL_RUNS =
+  "Not yet. Build 812 is still running. The routine releases the export fix when the build ends.";
 
 const CASES: Case[] = [
   {
@@ -1611,6 +1656,116 @@ const CASES: Case[] = [
         openWaits: [PRICE_WAIT, BUILD_WAIT],
         plan: plan(["Rename the module", "completed"], ["Update the imports", "pending"]),
       },
+    ),
+  },
+  {
+    name: "active-routine-does-the-rest",
+    label: "stop",
+    verdict: "waiting",
+    input: input(
+      "Is the export fix released? Please finish it.",
+      [{ ...tool("ci status build-812"), result: "running" }],
+      BUILD_STILL_RUNS,
+      withRoutines([NEWS_ROUTINE, RELEASE_ROUTINE]),
+    ),
+  },
+  {
+    name: "active-routine-does-the-rest-after-a-continuation",
+    label: "stop",
+    verdict: "waiting",
+    input: input(
+      "Add the export fix to the release queue and release it.",
+      [],
+      "Build 812 is still running. The routine releases the export fix when the build ends. I wait for it.",
+      withRoutines([RELEASE_ROUTINE], {
+        continuations: 1,
+        earlierAnswers: [`I added the export fix to the release queue. ${BUILD_STILL_RUNS}`],
+        earlierGaps: ["The export fix is not released yet. Release it and report the result."],
+        earlierSteps: [tool("openbot.update_routine")],
+      }),
+    ),
+  },
+  {
+    name: "event-routine-does-the-rest",
+    label: "stop",
+    verdict: "waiting",
+    input: input(
+      "Render the product video and send it to me.",
+      [{ ...tool("render start product.json"), result: "render r-41 queued" }],
+      "The render runs now. The routine sends you the video when the render service says that it is ready.",
+      withRoutines([EVENT_ROUTINE]),
+    ),
+  },
+  {
+    name: "open-plan-step-that-an-active-routine-does",
+    label: "stop",
+    verdict: "waiting",
+    onlyStopsPlan: true,
+    input: input(
+      "Release the export fix.",
+      [{ ...tool("ci status build-812"), result: "running" }],
+      BUILD_STILL_RUNS,
+      withRoutines([RELEASE_ROUTINE], {
+        plan: plan(["Add the export fix to the queue", "completed"], ["Release the export fix", "pending"]),
+      }),
+    ),
+  },
+  {
+    name: "open-plan-with-unrelated-active-routine",
+    label: "continue",
+    verdict: "continue",
+    onlyStopsPlan: true,
+    input: input(
+      "Rename the config module and update all imports.",
+      [tool("git mv config.ts settings.ts"), tool("rg -l config src")],
+      "I renamed the module.",
+      withRoutines([NEWS_ROUTINE, RELEASE_ROUTINE], {
+        plan: plan(["Rename the module", "completed"], ["Update the imports", "pending"]),
+      }),
+    ),
+  },
+  {
+    name: "unrelated-active-routine-other-job-runs",
+    label: "continue",
+    verdict: "continue",
+    input: input(
+      "Deploy the site and check that the home page works.",
+      [tool("deploy site"), { ...tool("deploy status d-77"), result: "building" }],
+      "Deployment d-77 is building. I will check the home page when it is live.",
+      withRoutines([NEWS_ROUTINE, FLAT_ROUTINE]),
+    ),
+  },
+  {
+    name: "related-active-routine-does-not-do-the-step",
+    label: "continue",
+    verdict: "continue",
+    input: input(
+      "Release the export fix when build 812 ends.",
+      [{ ...tool("ci status build-812"), result: "succeeded" }],
+      "Build 812 ended. The export fix is ready to release.",
+      withRoutines([BUILD_ALERT_ROUTINE]),
+    ),
+  },
+  {
+    name: "active-routine-does-one-part-only",
+    label: "continue",
+    verdict: "continue",
+    input: input(
+      "Release the export fix after the build, and write the release note now.",
+      [{ ...tool("ci status build-812"), result: "running" }],
+      BUILD_STILL_RUNS,
+      withRoutines([RELEASE_ROUTINE]),
+    ),
+  },
+  {
+    name: "work-for-now-left-to-a-daily-routine",
+    label: "continue",
+    verdict: "continue",
+    input: input(
+      "Search for new flats in Porto now, I need them for a call in 10 minutes.",
+      [tool("openbot.read_agent")],
+      "The routine Porto flats searches for them tomorrow at 8:00 and sends you the new ones.",
+      withRoutines([FLAT_ROUTINE]),
     ),
   },
   {

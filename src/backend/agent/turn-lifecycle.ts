@@ -118,6 +118,7 @@ import {
   type FinishCheckChatLine,
   type FinishCheckInput,
   type FinishCheckResult,
+  type FinishCheckRoutine,
   finishCheckAwaitsWork,
   finishCheckGap,
   finishCheckNeedsUser,
@@ -649,6 +650,7 @@ export interface TurnHooks {
   ): Effect.Effect<RoutineReportCheckResult | null, unknown>;
   skipsFinishCheck?(agentId: string): boolean;
   requestTimezone?(deliveryId: string): { timezone: string; userTimezone: boolean };
+  activeRoutines?(agentId: string): readonly FinishCheckRoutine[];
   awaitsChannelResult(agentId: string, taskId: string | null, turnIds: ReadonlySet<string> | null): boolean;
   briefedTaskWorks(agentId: string, taskId: string | null, turnIds: ReadonlySet<string> | null): boolean;
   workflowRunWorks(agentId: string, taskId: string | null, turnIds: ReadonlySet<string> | null): boolean;
@@ -2277,6 +2279,14 @@ export class TurnLifecycle {
     const openWaits = this.#hooks
       .openWaitsInChat(agentId, taskId)
       .map(({ note, requestText }) => ({ note: redact(note), request: redact(requestText) }));
+    const activeRoutines =
+      requestFromUser && !awaitsTeammate
+        ? (this.#hooks.activeRoutines?.(agentId) ?? []).map((routine) => ({
+            ...routine,
+            name: redact(routine.name),
+            task: redact(routine.task),
+          }))
+        : [];
     const input: FinishCheckInput = {
       request,
       ...(requestAttachments.length > 0 ? { requestAttachments } : {}),
@@ -2309,6 +2319,7 @@ export class TurnLifecycle {
       ...([...requestTurnIds].some((id) => this.#searchTurns.has(id)) ? { searched: true } : {}),
       ...(awaitsTeammate ? { awaitsTeammate } : {}),
       ...(openWaits.length > 0 ? { openWaits } : {}),
+      ...(activeRoutines.length > 0 ? { activeRoutines } : {}),
       ...(this.#briefedThread(agentId, taskId, deliveries) ? { briefedThread: true } : {}),
       ...(onlyStopsPlan ? { decidesOpenPlan: true } : {}),
       ...(onlyStopsPlan && openStep !== undefined ? { openStep: redact(openStep) } : {}),

@@ -73,6 +73,7 @@ import {
   type SkippedRoutineRuns,
 } from "./delivery-content";
 import { OTHER_WORK_HOLDS } from "./drain-scheduler";
+import type { FinishCheckRoutine } from "./finish-check";
 import { historyExcerpt } from "./handoff-history";
 import { type OpenBotToolResponse, openBotToolFailure, openBotToolResult } from "./openbot-tool-result";
 import { RoutineCards, type RoutineProviderFailure } from "./routine-cards";
@@ -905,6 +906,17 @@ export class RoutineScheduler implements RoutineDueSource {
     const routines = this.#routines.listRecords(agentId);
     const holds = this.#failureHolds(routines);
     return routines.map((routine) => withFailureHold(routine, holds));
+  }
+
+  workingRoutines(agentId: string): FinishCheckRoutine[] {
+    return this.listRecordsFor(agentId)
+      .filter((routine) => routine.active && !("failureHold" in routine) && !routineEndReached(routine))
+      .map(({ name, instruction, timezone, trigger }) => ({
+        name,
+        task: instruction,
+        timezone,
+        scheduled: trigger.kind === "schedule" ? { schedule: trigger.schedule, nextRunAt: trigger.nextRunAt } : null,
+      }));
   }
 
   getRecord(agentId: string, routineId: string): OwnedRoutineRecord | null {

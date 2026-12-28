@@ -47,6 +47,7 @@ const fakeLog = join(root, "codex.jsonl");
 const NOTE_MARKER = "OpenBot note, not a message from the user";
 const CHECK_MARKER = "OpenBot finish check";
 const CUT_OFF = "Incomplete response returned, reason: max_messages";
+const ROUTINE_TOKEN = `sk-ant-api03-${"a1B2".repeat(12)}`;
 const STREAM_DROPPED = "stream disconnected before completion: Connection reset by peer (os error 54)";
 
 process.env.HOME = home;
@@ -4045,6 +4046,113 @@ try {
       return { waits: 1 };
     });
   }
+
+  const releaseRoutine = (agentId: string, active: boolean) =>
+    current.service.createRoutine(
+      {
+        agentId,
+        name: "Release queue",
+        instruction: `Check the build. When it ends, release the export fix. Token: ${ROUTINE_TOKEN}`,
+        active,
+        timezone: "UTC",
+        schedule: { kind: "custom", expression: "0 5 1 1 *" },
+      },
+      { recordConversationEvent: false },
+    );
+  const ROUTINE_LINE = '- name "Release queue", schedule ';
+  const saysRoutineWaits = (count: number, steps: FakeTurn["steps"] = []): FakeTurn[] =>
+    Array.from({ length: count }, (_, index) => ({
+      steps,
+      commands: [`check build ${index}`],
+      answer: "The build still runs. The routine releases the export fix when it ends.",
+    }));
+  const asksWithRoutine = async (agentId: string, text: string, verdict: Verdict, turns: FakeTurn[]) => {
+    const mark = loggedTurns().length;
+    const checks = loggedChecks().length;
+    const id = await send(agentId, `${text} ${verdicts(verdict, verdict)} ${plan(...turns)}`);
+    assert.equal(await settled(id), "completed");
+    return { notes: turnsSince(mark).map((turn) => turn.note), checks: loggedChecks().slice(checks) };
+  };
+
+  await check("a request that an active routine finishes later ends with no stop line", async () => {
+    const agent = await createAgent("Releaser");
+    releaseRoutine(agent.id, true);
+    const waited = await asksWithRoutine(
+      agent.id,
+      "Release the export fix.",
+      { verdict: "waiting" },
+      saysRoutineWaits(4),
+    );
+    assert.deepEqual(waited.notes, [false], "The agent does not continue while the routine does the rest.");
+    const prompt = waited.checks[0]?.text ?? "";
+    assert.ok(prompt.includes(ROUTINE_LINE), "The check knows the routine when the turn did not use it.");
+    assert.ok(prompt.includes("When it ends, release the export fix."), "The check knows the task of the routine.");
+    assert.ok(!prompt.includes(ROUTINE_TOKEN), "The check does not get a key from the task.");
+    assert.ok(prompt.includes('|"waiting"'), "The check can answer waiting.");
+    const planned = await asksWithRoutine(
+      agent.id,
+      "Continue the release.",
+      { verdict: "waiting" },
+      saysRoutineWaits(4, [
+        ["Start the build", "completed"],
+        ["Release the export fix", "pending"],
+      ]),
+    );
+    assert.deepEqual(planned.notes, [false], "An open plan step that the routine does later does not continue.");
+    assert.equal(stopLines(agent.id).length, 0, "The chat does not say that the agent stopped.");
+    const other = await asksWithRoutine(
+      agent.id,
+      "Fix the parser.",
+      { verdict: "continue", missing: "Run the parser tests." },
+      [
+        { steps: [], commands: ["fix parser"], answer: "I fixed the parser. The tests did not run yet." },
+        { steps: [], commands: ["run parser tests"], answer: "The parser tests pass." },
+      ],
+    );
+    assert.equal(other.notes[1], true, "Work that the routine does not do continues.");
+    return { turns: [waited.notes, planned.notes, other.notes] };
+  });
+
+  await check("a paused routine and the routine of a run do not let the finish check wait", async () => {
+    const agent = await createAgent("Pauser");
+    const routine = releaseRoutine(agent.id, false);
+    const paused = await asksWithRoutine(agent.id, "Release the export fix.", { verdict: "done" }, saysRoutineWaits(1));
+    assert.equal(paused.checks.length, 1);
+    assert.ok(!paused.checks[0]?.text.includes(ROUTINE_LINE), "The check does not count a paused routine.");
+    assert.ok(!paused.checks[0]?.text.includes('|"waiting"'), "The check cannot answer waiting.");
+    current.service.updateRoutine({
+      agentId: agent.id,
+      routineId: routine.id,
+      active: true,
+      instruction: `Release the export fix. ${plan(
+        {
+          steps: [
+            ["Check the build", "completed"],
+            ["Release the export fix", "pending"],
+          ],
+          answer: "The build ended.",
+        },
+        {
+          steps: [
+            ["Check the build", "completed"],
+            ["Release the export fix", "completed"],
+          ],
+          answer: "The export fix is released.",
+        },
+      )} ${verdicts({ verdict: "continue", missing: "Release the export fix." })}`,
+    });
+    const checks = loggedChecks().length;
+    const run = await runCauseEffect(current.service.testRoutine({ agentId: agent.id, routineId: routine.id }));
+    assert.ok(run.deliveryId);
+    assert.equal(await settled(run.deliveryId), "completed");
+    const ran = loggedChecks().slice(checks);
+    assert.ok(ran.length > 0, "The finish check of the run starts.");
+    assert.ok(
+      ran.every(({ text }) => !text.includes(ROUTINE_LINE) && !text.includes('|"waiting"')),
+      "A routine run does not wait for its own next run.",
+    );
+    return { runChecks: ran.length };
+  });
 
   await check("open plan steps of another request in a chat with an open wait still continue", async () => {
     const agent = await createAgent("Drafter");

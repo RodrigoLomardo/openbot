@@ -3360,6 +3360,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
                 this.#checkRoutineReport(agentId, input),
               skipsFinishCheck: (agentId: string) => this.#sideRequestsShareEndpointCache(agentId),
               requestTimezone: (deliveryId: string) => this.#routines.deliveryTimezone(deliveryId),
+              activeRoutines: (agentId: string) => this.#routines.workingRoutines(agentId),
             }
           : {}),
         awaitsChannelResult: (agentId, taskId, turnIds) =>
