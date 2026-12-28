@@ -66,6 +66,11 @@ export function useChannelWaits(serverId: string, channelId: string): ChannelWai
           sentence: t("mobile.channel.chat.waitWork", { name }),
           reason: t("mobile.channel.chat.waitReasonWork"),
         };
+      if (wait.reason === "service-silent")
+        return {
+          sentence: t("mobile.channel.chat.serviceSilent", { name, service: wait.service }),
+          reason: t("mobile.channel.chat.serviceSilentReason", { service: wait.service }),
+        };
       if (wait.reason === "queue-held") {
         if (wait.hold === "agent-busy" || wait.hold === "task-limit")
           return {
