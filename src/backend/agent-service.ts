@@ -648,6 +648,7 @@ import { recordAgentRestartActivity } from "./restart-activity";
 import { type RetentionFailed, RetentionSweep } from "./retention/retention-sweep";
 import type { RoutineFlowTools } from "./routine-flows/routine-flow-tools";
 import { RoutineRecords } from "./routine-records";
+import { RoutineResultStore } from "./routine-results/routine-result-store";
 import {
   type ClosedPeriod,
   type ImportedRoutineRun,
@@ -1713,6 +1714,11 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
           return agent !== undefined && this.#routineModels.runsOwnModel(agent, routineId);
         },
         routineRunsOn: (agentId, routineId) => this.#routineRunsOn(agentId, routineId),
+        answerDelivery: (routineId) => {
+          const destination = new RoutineResultStore(store.database).destination(routineId);
+          const connected = this.messaging.store.connections().some((connection) => connection.enabled);
+          return destination || connected ? { destination } : null;
+        },
         signInFailed: (account) => this.#accountsThatAnswered.delete(runAccountKey(account)),
         waitsForBackup: (agentId, routineId) =>
           this.#routineAtLimit(agentId, routineId) === null && this.#usageLimits.waitsForBackup(agentId),

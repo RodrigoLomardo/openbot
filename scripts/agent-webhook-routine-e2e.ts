@@ -48,6 +48,7 @@ const { agentWebhookRoutineWriter, HostEventsService, hostAgentWebhookKeys } = a
 );
 const { AgentApiKeys } = await import("../src/backend/agent-api-keys");
 const { insertWebhookReceipt } = await import("../src/backend/webhook-route-store");
+const { RoutineResultStore } = await import("../src/backend/routine-results/routine-result-store");
 const { VaultService } = await import("../src/main/vault-service");
 const { VaultStore } = await import("../src/main/vault-store");
 
@@ -72,7 +73,16 @@ const FAKE_CODEX = fakeCodexProgram({
 });
 
 interface WebhookToolArgs {
-  __tool?: "create_webhook_routine" | "update_webhook_routine" | "list_routines" | "delete_routine" | "test_routine";
+  __tool?:
+    | "create_webhook_routine"
+    | "update_webhook_routine"
+    | "list_routines"
+    | "delete_routine"
+    | "test_routine"
+    | "create_routine"
+    | "update_routine";
+  schedule?: { kind: "daily"; time: string };
+  active?: boolean;
   agentId?: string;
   routineId?: string;
   name?: string;
@@ -83,6 +93,9 @@ interface WebhookToolArgs {
 
 interface WebhookToolBody {
   error?: string;
+  id?: string;
+  answersSentTo?: string | null;
+  answersSentToNote?: string;
   deleted?: boolean;
   webhookRoutines?: {
     routineId: string;
@@ -1098,6 +1111,55 @@ try {
     pendingKeyGiven,
     pendingKeyAfterSchedule,
   };
+
+  const daily = { kind: "daily" as const, time: "09:00" };
+  const createDaily = (name: string) =>
+    callTool(name, agent.id, {
+      __tool: "create_routine",
+      name,
+      instruction: "Write the news summary.",
+      schedule: daily,
+      active: false,
+    });
+
+  const unconnected = await createDaily("News without a chat app");
+  pass(
+    "A routine tool says nothing about chat apps when none is connected",
+    unconnected.entry.result?.success === true &&
+      unconnected.body !== null &&
+      !("answersSentTo" in unconnected.body) &&
+      !("answersSentToNote" in unconnected.body),
+    unconnected.text,
+  );
+
+  const chat = agents.messaging.store.ensureConnection("whatsapp", "48600100200", "WhatsApp");
+  agents.messaging.store.updateConnection(chat.connectionId, { enabled: true });
+  const unsent = await createDaily("News with no destination");
+  pass(
+    "A routine with no destination says that its answers do not reach a chat app",
+    unsent.body?.answersSentTo === null && unsent.body.answersSentToNote?.includes("Send answers to") === true,
+    unsent.text,
+  );
+
+  const unsentId = unsent.body?.id;
+  assert.ok(unsentId, "create_routine gave no routine id.");
+  new RoutineResultStore(database).setDestination(unsentId, {
+    connectionId: chat.connectionId,
+    platform: "whatsapp",
+    connectionName: "WhatsApp",
+    placeId: "48600100200@s.whatsapp.net",
+    placeName: "My chat",
+  });
+  const sent = await callTool("update a routine with a destination", agent.id, {
+    __tool: "update_routine",
+    routineId: unsentId,
+    instruction: "Write the short news summary.",
+  });
+  pass(
+    "A routine with a destination names it and has no note",
+    sent.body?.answersSentTo === "WhatsApp · My chat" && !("answersSentToNote" in sent.body),
+    sent.text,
+  );
   report.passed = true;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

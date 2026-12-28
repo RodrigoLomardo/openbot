@@ -330,6 +330,12 @@ a failed run. A result destination gets the answer of a failed run whose deliver
 failure has no answer and sends nothing. Outside a routine run the tool returns the same error as
 `routine_no_update`.
 
+The results of `create_routine` and `update_routine` tell the agent where the answers go.
+`answersSentTo` names the result destination. Without a destination, it is `null`, and
+`answersSentToNote` tells the agent that OpenBot does not send the answers to a chat app and that the
+user selects the chat in **Send answers to**. A computer with no enabled messaging connection and no
+destination gets neither field. The agent cannot set the destination.
+
 The scheduler counts consecutive provider failures for each active agent routine. A scheduled
 delivery must have a turn ID and end with `failed`. A missed run does not count. A successful run,
 a task failure reported by the agent, an interruption, a test run or a change to the routine starts

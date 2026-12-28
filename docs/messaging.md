@@ -369,7 +369,8 @@ routine prompt, for example "post the summary to #bot-inflow on Discord".
   `<@user ID>` or a Telegram `@username` notifies that person. A Telegram connection posts only in
   its own chat. The result has `messageId`, the ID of the first post, and for Discord a `url` to it.
 - A long text goes in more than one post. When a later part fails, the earlier parts stay posted.
-- A routine posts only when its run calls the tool. The scheduler does not post the run's answer.
+- In this tool, a routine posts only when its run calls it. The scheduler sends the run's answer only
+  when the user selects a chat in **Send answers to** in the routine settings.
 - A reply to the post reaches an agent only as usual: it must mention OpenBot, and it goes to the
   Orchestrator. One exception, on Slack: when the post pings a person with `<@user ID>`, that
   person's reply in the post's thread reaches the Slack Orchestrator without a mention. The

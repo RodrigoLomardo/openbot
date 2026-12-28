@@ -8,6 +8,7 @@ import {
   ROUTINE_RUN_PLACES,
   type RoutineLimitPolicy,
   type RoutineMissedPolicy,
+  type RoutineResultDestination,
   type RoutineRunPlace,
   type RoutineSchedule,
 } from "@openbot/contracts/ipc";
@@ -92,6 +93,19 @@ export function routineSavedByTool<Saved extends { trigger: { schedule: RoutineS
     ...(args.limitPolicy === "skip" ? { limitPolicyNote: ONE_TIME_LIMIT_POLICY_NOTE } : {}),
     ...(args.endsAt ? { endsAtNote: ONE_TIME_END_TIME_NOTE } : {}),
   };
+}
+
+const UNSENT_ANSWERS_NOTE =
+  "OpenBot does not send the answers of this routine to a chat app by itself, so do not say that they arrive there. When the user wants them there, tell them to select the chat in Send answers to in the routine settings. You cannot set that field.";
+
+export interface RoutineAnswerDelivery {
+  destination: Pick<RoutineResultDestination, "connectionName" | "placeName"> | null;
+}
+
+export function routineToolAnswerDelivery(delivery: RoutineAnswerDelivery | null) {
+  if (!delivery) return {};
+  if (!delivery.destination) return { answersSentTo: null, answersSentToNote: UNSENT_ANSWERS_NOTE };
+  return { answersSentTo: `${delivery.destination.connectionName} · ${delivery.destination.placeName}` };
 }
 
 export function routineToolRunPlace(args: DynamicRecord): { runIn?: RoutineRunPlace } {

@@ -95,10 +95,12 @@ import {
   COMPLETE_ROUTINE_TOOL,
   localTimezone,
   ROUTINE_LIST_OMITTED_NOTE,
+  type RoutineAnswerDelivery,
   routineListInstruction,
   routineSavedByTool,
   routineToolActive,
   routineToolAgentId,
+  routineToolAnswerDelivery,
   routineToolArguments,
   routineToolCheckScript,
   routineToolCreatedCheckScript,
@@ -154,6 +156,7 @@ export interface RoutineHooks {
   hasOwnModel(agentId: string, routineId: string): boolean;
   waitsForBackup(agentId: string, routineId: string): boolean;
   routineRunsOn?(agentId: string, routineId: string): RoutineRunsOn | null;
+  answerDelivery?(routineId: string): RoutineAnswerDelivery | null;
   signInFailed?(account: RunAccount): void;
   routineThread(
     agentId: string,
@@ -1289,6 +1292,13 @@ export class RoutineScheduler implements RoutineDueSource {
     return agentId === senderAgentId ? undefined : this.#conversation.requireKnownAgent(agentId).name;
   }
 
+  #routineSavedResult(routine: Routine, args: DynamicRecord) {
+    return {
+      ...routineSavedByTool(routine, args),
+      ...routineToolAnswerDelivery(this.#hooks.answerDelivery?.(routine.id) ?? null),
+    };
+  }
+
   readonly #handleTool = Effect.fn("RoutineScheduler.handleTool")(function* (
     this: RoutineScheduler,
     params: DynamicToolCallParams,
@@ -1372,7 +1382,7 @@ export class RoutineScheduler implements RoutineDueSource {
         },
         this.#toolMutationOptions(agentId, senderAgentId, params),
       );
-      return openBotToolResult(routineSavedByTool(routine, args));
+      return openBotToolResult(this.#routineSavedResult(routine, args));
     }
 
     if (params.tool === CREATE_WEBHOOK_ROUTINE_TOOL) {
@@ -1494,7 +1504,7 @@ export class RoutineScheduler implements RoutineDueSource {
       }
       if (!requestedByPerson()) refuseEndTimeExtension(current, input);
       const updated = this.update(input, this.#toolMutationOptions(input.agentId, senderAgentId, params));
-      return openBotToolResult(routineSavedByTool(updated, args));
+      return openBotToolResult(this.#routineSavedResult(updated, args));
     }
 
     if (params.tool === "delete_routine") {
