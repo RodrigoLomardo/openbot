@@ -2372,8 +2372,11 @@ export class TurnLifecycle {
             });
             return CHECK_ENDS;
           }
-          if (pending.elseStops || !awaitsTeammate || result.verdict !== "continue" || !stepMustWait(result))
-            return NO_VERDICT;
+          const otherPartLeft =
+            result.verdict === "waiting"
+              ? finishCheckGap(result) !== null
+              : awaitsTeammate && result.verdict === "continue" && stepMustWait(result);
+          if (pending.elseStops || !otherPartLeft) return NO_VERDICT;
         }
         if (result.verdict === "continue" && result.otherSubject === true) {
           logger.info("A finish check asked for work on an earlier topic of the chat, so the request ends.", {

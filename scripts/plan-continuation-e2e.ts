@@ -4119,7 +4119,24 @@ try {
       [...saysRoutineWaits(1), { steps: [], commands: ["write note"], answer: "The release note is written." }],
     );
     assert.equal(partLeft.notes[1], true, "A part that the agent can do now continues while another part waits.");
-    return { turns: [waited.notes, planned.notes, other.notes, partLeft.notes] };
+    const mark = loggedTurns().length;
+    const planPartLeft = await asksWithRoutine(
+      agent.id,
+      "Release the export fix, and update the help page now.",
+      { verdict: "waiting", leftNow: "Update the help page." },
+      [
+        ...saysRoutineWaits(1, [
+          ["Update the help page", "completed"],
+          ["Release the export fix", "pending"],
+        ]),
+        { steps: [], commands: ["edit help page"], answer: "The help page is updated." },
+      ],
+    );
+    assert.equal(planPartLeft.notes[1], true, "The part continues while the open plan step waits.");
+    const note = turnsSince(mark)[1]?.text ?? "";
+    assert.ok(note.includes("Update the help page."), "The note names the part that is left.");
+    assert.ok(!note.includes("[pending] Release the export fix"), "The note does not name the step of the routine.");
+    return { turns: [waited.notes, planned.notes, other.notes, partLeft.notes, planPartLeft.notes] };
   });
 
   await check("a routine with no run before its end time does not let the finish check wait", async () => {
