@@ -6681,7 +6681,7 @@ try {
       ["error.agent.stopBeforeDelete", 409],
       ["error.agent.deletionBusy", 409],
       ["error.agent.deleteIncomplete", 500],
-      ["error.agent.deleteFolderNoPermission", 500],
+      ["error.agent.deleteFolderPartlyRefused", 500],
     ] as const) {
       deleteFailure = sourceText(key);
       const loggedBefore = logged.length;

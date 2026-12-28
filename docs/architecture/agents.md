@@ -3377,6 +3377,10 @@ accept it deletes the agents one after the other and reports `ok` or the error f
 the sidebar or Library cleanup fails after an agent is deleted, the tool logs it and reports the
 agent as deleted; the next start removes the places of agents that are gone. `scripts/agent-delete-tool-e2e.ts`
 checks these rules.
+On Linux and macOS, a read-only folder stops `rm` with `EACCES` while its other removals still run.
+`AgentStore` then gives the owner access to each folder that is left and runs `rm` one more time. It
+skips a folder that is already gone or that it cannot change (#43636). When the computer still refuses
+some files, the agent stays in the list and the error says that other files may already be gone.
 On Windows, a program that uses the agent's folder keeps the folder from removal, for example the
 provider process that this agent shares with others. Windows can also refuse access to a file in the
 folder (`EPERM`, `EACCES`) or keep a folder from removal because it is not empty yet (`ENOTEMPTY`, #42014).
