@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { isDeepStrictEqual } from "node:util";
 import type {
   AgentSummary,
   ConversationMessage,
@@ -226,7 +225,7 @@ export class ConversationWriter {
       return this.#threadRevision(threadId);
     }
     if (!threadId) return snapshot.revision;
-    const live = snapshot.messages.find((candidate) => candidate.id === input.messageId);
+    const live = snapshot.messages.findLast((candidate) => candidate.id === input.messageId);
     if (!live) return this.#threadRevision(threadId);
     const message = messageId === live.id ? live : { ...live, id: messageId };
     keepNewMessagesAfterStored(this.#core.connection, threadId, [message]);
@@ -277,13 +276,14 @@ export class ConversationWriter {
         const skipOrderRefresh =
           sameKey && stored.keyed === 1 && message.author === "assistant" && !message.steered && !message.exchange;
         const orderBefore = skipOrderRefresh ? null : readOrderInputs(db, threadId, [message.id]);
+        const messageJson = JSON.stringify(message);
         if (sameKey) {
           this.#core
             .statement(
               `UPDATE projection_thread_messages SET status = ?, message_json = ?, last_event_sequence = ?
                WHERE thread_id = ? AND message_id = ?`,
             )
-            .run(message.status, JSON.stringify(message), sequence, threadId, message.id);
+            .run(message.status, messageJson, sequence, threadId, message.id);
         } else {
           const ordinal = stored ? requiredNumberColumn(stored, "ordinal") : nextOrdinal(this.#core, threadId);
           this.#core
@@ -297,7 +297,7 @@ export class ConversationWriter {
               message.itemType ?? null,
               message.createdAt,
               ordinal,
-              JSON.stringify(message),
+              messageJson,
               sequence,
             );
         }
@@ -947,14 +947,6 @@ export function mergeImportedMessage(
   };
 }
 
-function isOmittedJsonValue(value: unknown): boolean {
-  return value === undefined || typeof value === "function" || typeof value === "symbol";
-}
-
-function hasToJson(value: DynamicRecord | readonly unknown[]): boolean {
-  return "toJSON" in value && typeof value.toJSON === "function";
-}
-
 function sameJsonNormalized(live: unknown, stored: unknown): boolean {
   if (typeof live === "number") {
     if (!Number.isFinite(live)) return stored === null;
@@ -962,24 +954,22 @@ function sameJsonNormalized(live: unknown, stored: unknown): boolean {
   }
   if (typeof live === "string" || typeof live === "boolean" || live === null) return live === stored;
   if (Array.isArray(live)) {
-    if (hasToJson(live)) return isDeepStrictEqual(JSON.parse(JSON.stringify(live)), stored);
     if (!Array.isArray(stored) || live.length !== stored.length) return false;
     for (let index = 0; index < live.length; index += 1) {
       const item = live[index];
-      if (isOmittedJsonValue(item)) {
+      if (item === undefined) {
         if (stored[index] !== null) return false;
       } else if (!sameJsonNormalized(item, stored[index])) return false;
     }
     return true;
   }
   if (!isDynamicRecord(live)) return false;
-  if (hasToJson(live)) return isDeepStrictEqual(JSON.parse(JSON.stringify(live)), stored);
   if (!isDynamicRecord(stored)) return false;
   if (Object.getPrototypeOf(stored) !== Object.prototype) return false;
   let liveCount = 0;
   for (const key of Object.keys(live)) {
     const value = live[key];
-    if (isOmittedJsonValue(value)) continue;
+    if (value === undefined) continue;
     if (!Object.hasOwn(stored, key) || !sameJsonNormalized(value, stored[key])) return false;
     liveCount += 1;
   }
@@ -1075,16 +1065,6 @@ function supersedeStreamedMessageEvents(
 ): void {
   const { threadId, messageId, eventType } = event;
   const previous =
-    databaseRow(
-      core
-        .statement(
-          `SELECT e.sequence, e.command_id FROM projection_thread_messages m
-         JOIN orchestration_events e ON e.sequence = m.last_event_sequence
-         WHERE m.thread_id = ? AND m.message_id = ? AND e.aggregate_type = 'thread' AND e.aggregate_id = ?
-           AND e.event_type = ? AND e.sequence < ? AND json_extract(e.payload_json, '$.streamedMessage.id') = ?`,
-        )
-        .get(threadId, messageId, threadId, eventType, retainedSequence, messageId),
-    ) ??
     (rememberedSequence === undefined
       ? undefined
       : databaseRow(
@@ -1095,7 +1075,17 @@ function supersedeStreamedMessageEvents(
                  AND sequence < ? AND json_extract(payload_json, '$.streamedMessage.id') = ?`,
             )
             .get(rememberedSequence, threadId, eventType, retainedSequence, messageId),
-        ));
+        )) ??
+    databaseRow(
+      core
+        .statement(
+          `SELECT e.sequence, e.command_id FROM projection_thread_messages m
+         JOIN orchestration_events e ON e.sequence = m.last_event_sequence
+         WHERE m.thread_id = ? AND m.message_id = ? AND e.aggregate_type = 'thread' AND e.aggregate_id = ?
+           AND e.event_type = ? AND e.sequence < ? AND json_extract(e.payload_json, '$.streamedMessage.id') = ?`,
+        )
+        .get(threadId, messageId, threadId, eventType, retainedSequence, messageId),
+    );
   if (!previous) return;
   core.statement("DELETE FROM orchestration_events WHERE sequence = ?").run(requiredNumberColumn(previous, "sequence"));
   deleteReceiptsOf(core.connection, [requiredStringColumn(previous, "command_id")]);
