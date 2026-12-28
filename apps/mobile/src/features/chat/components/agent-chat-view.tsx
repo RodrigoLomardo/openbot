@@ -31,7 +31,7 @@ import { openTurnActivity } from "@/features/workspace/model/agent-activity";
 import { sameAgentsApartFromMessage } from "@/features/workspace/model/directory-agents";
 import { shownPromptSuggestion } from "@/features/workspace/model/prompt-suggestions";
 import { showsOnline } from "@/features/workspace/model/server-status";
-import { hostAwaitsQuestion } from "@/features/workspace/model/thread-waits";
+import { hostAwaitsQuestion, questionPromptMessageId } from "@/features/workspace/model/thread-waits";
 import { currentText, useText } from "@/shared/lib/text";
 import { useAppForeground } from "@/shared/lib/use-app-foreground";
 import {
@@ -236,7 +236,7 @@ export function MobileChatView({
           !saved.has(key(turnId, requestId))
           ? [
               {
-                id: `question-prompt:${turnId}:${String(requestId)}`,
+                id: questionPromptMessageId(turnId, requestId),
                 kind: "question" as const,
                 turnId,
                 prompt: { requestId, questions, resolution: null },
