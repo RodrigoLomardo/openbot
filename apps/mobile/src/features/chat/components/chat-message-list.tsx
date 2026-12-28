@@ -458,6 +458,7 @@ interface ChatMessageListProps {
   focusMessageId?: string | null;
   focusUnread?: boolean;
   focusPending?: boolean;
+  detached?: boolean;
   onFocusPlaced?: () => void;
 }
 
@@ -2323,6 +2324,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   focusMessageId: requestedFocusId = null,
   focusUnread = false,
   focusPending = false,
+  detached = false,
   onFocusPlaced,
   swipeGesture,
   pullShift,
@@ -2378,7 +2380,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   const textReveal = useLoopingMotionPreference("textReveal");
   const animateActivity = isFocused && online;
   const animateMessages = animateActivity && appActive;
-  const watchesArrivals = animateMessages && historyState === "ready" && !catchingUp;
+  const watchesArrivals = animateMessages && historyState === "ready" && !catchingUp && !detached;
   const replyHaptics = useReplyHaptics(watchesArrivals && motion.responseVisible);
   const conversationKey = JSON.stringify([target.serverId, target.kind, target.id]);
   const replySession = useMemo(

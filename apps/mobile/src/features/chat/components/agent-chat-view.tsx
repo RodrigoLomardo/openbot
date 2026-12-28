@@ -64,6 +64,7 @@ import { useOpenAgentTasks } from "./use-open-agent-tasks";
 import { useQuestionPrompt } from "./use-question-prompt";
 
 const NO_MESSAGE_IDS: ReadonlySet<string> = new Set();
+const OPENING_MESSAGE_WAIT_MS = 2_000;
 
 export function MobileChatView({
   agent,
@@ -119,7 +120,25 @@ export function MobileChatView({
     (turnId: string) => workspace().interruptTurn(agent.id, turnId, agent.serverId),
     [agent.id, agent.serverId, workspace],
   );
-  const conversation = useSyncExternalStore(subscribe, snapshot);
+  const storedConversation = useSyncExternalStore(subscribe, snapshot);
+  const online = server?.state === "online";
+  const [focus, setFocus] = useState<{ messageId: string; loaded: boolean; unread: boolean } | null>(() => {
+    const messageId = focusMessageId ?? firstUnreadMessageId;
+    return messageId ? { messageId, loaded: false, unread: !focusMessageId } : null;
+  });
+  const [openingAtMessage, setOpeningAtMessage] = useState(Boolean(focusMessageId) && online);
+  const waitsForMessage =
+    openingAtMessage &&
+    online &&
+    focus?.loaded === false &&
+    !storedConversation?.messages.some((message) => message.id === focus.messageId);
+  if (openingAtMessage && !waitsForMessage) setOpeningAtMessage(false);
+  useEffect(() => {
+    if (!openingAtMessage) return;
+    const timer = setTimeout(() => setOpeningAtMessage(false), OPENING_MESSAGE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [openingAtMessage]);
+  const conversation = waitsForMessage ? undefined : storedConversation;
   const serverAgents = useMemo(
     () => agents.filter((item) => item.serverId === agent.serverId),
     [agents, agent.serverId],
@@ -208,7 +227,6 @@ export function MobileChatView({
       ),
     [serverApprovals, agent.id, threadId],
   );
-  const online = server?.state === "online";
   const { steers } = useAgentSteers(agent);
   const queue = useChatQueue(
     agent.id,
@@ -255,10 +273,6 @@ export function MobileChatView({
   );
   const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
   const [catchingUp, setCatchingUp] = useState(false);
-  const [focus, setFocus] = useState<{ messageId: string; loaded: boolean; unread: boolean } | null>(() => {
-    const messageId = focusMessageId ?? firstUnreadMessageId;
-    return messageId ? { messageId, loaded: false, unread: !focusMessageId } : null;
-  });
   const focusRef = useRef(focus);
   focusRef.current = focus;
   const focusEnded = useRef(false);
