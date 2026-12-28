@@ -98,7 +98,6 @@ import { isMissingAttachmentUpload } from "./restored-draft-attachments";
 import { composerUploadFiles } from "./stores/attachment-upload-store";
 import { conversationOwnerId, currentConversationTarget } from "./stores/composer-store";
 import type { KeptVoiceRecording } from "./stores/voice-store";
-import { choiceAfterOtherWork } from "./usage-limit-ask";
 import { VoiceLanguageChoice } from "./VoiceLanguageChoice";
 
 const [dismissedCompactions, setDismissedCompactions] = createSignal<Record<string, string>>({});
@@ -643,9 +642,10 @@ export function ConversationComposer() {
     const chat = currentChatConversationKey() ?? "";
     return dismissedUsageLimits[usageNoticeAccount()]?.[chat] === limit.key ? null : limit;
   };
-  const modelAfterOtherWork = () => {
-    const next = choiceAfterOtherWork(props.agent, (choice) => props.usageLimited?.(choice) === true);
-    return next && modelNameOf(next);
+  const modelAfterOtherWork = (provider: AgentModelChoice["provider"]) => {
+    const next = props.agent?.pendingRuntime;
+    if (!next || !heldAtUsageLimit(provider)) return undefined;
+    return props.usageLimited?.(next) || props.providerFailed?.(next) ? undefined : modelNameOf(next);
   };
   const recoveredAccount = () => {
     if (usageExhausted()) return null;
@@ -1030,7 +1030,7 @@ export function ConversationComposer() {
                 resetsAt={spent().resetsAt}
                 onCredits={spent().onCredits}
                 group={spent().group}
-                nextModel={modelAfterOtherWork()}
+                nextModel={modelAfterOtherWork(spent().provider)}
                 onDismiss={() => {
                   const account = usageNoticeAccount();
                   const chat = currentChatConversationKey() ?? "";

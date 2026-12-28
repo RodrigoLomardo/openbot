@@ -2,13 +2,13 @@ import { leadingAddress } from "@openbot/contracts/chat-tag-references";
 import {
   type AgentApproval,
   type AgentEvent,
-  type AgentModelChoice,
   type BrowserTakeoverRequest,
   type CreditsHoldAction,
   channelBrowserAgent,
 } from "@openbot/contracts/ipc";
 import { channelLimitWaits } from "@openbot/team-client/channel-limit-waits";
 import { sideThreadSummary } from "@openbot/team-client/channel-notifications";
+import { type HeldModels, modelAfterOtherWork } from "@openbot/team-client/model-after-other-work";
 import type { AgentMessage } from "@openbot/ui/data";
 import { unloadedHistory } from "@openbot/ui/features/conversation/ChatScrollRail";
 import type { MediaApprovalControls } from "@openbot/ui/features/conversation/MediaApprovalCard";
@@ -24,7 +24,6 @@ import type {
   SendMessageResult,
 } from "../conversation/conversation-types";
 import { readerCanDeleteMessage } from "../conversation/message-delete-access";
-import { choiceAfterOtherWork } from "../conversation/usage-limit-ask";
 import { speechReading } from "../speech/speech-playback";
 import {
   ChannelAboveComposer,
@@ -64,7 +63,7 @@ export interface ChannelConversationEnvironment {
   prompts: () => readonly Extract<AgentEvent, { type: "prompt" }>[];
   pausedAgentIds: () => ReadonlySet<string>;
   usageLimits?: () => Readonly<Record<string, number | null>>;
-  usageLimited?: (choice: AgentModelChoice) => boolean;
+  heldModels?: () => HeldModels;
   usageLimitCardAgentId?: () => string | undefined;
 }
 
@@ -113,15 +112,11 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
   });
   const limitWaits = createMemo(() => {
     const cardAgentId = env.usageLimitCardAgentId?.();
+    const held = env.heldModels?.();
     return heldByLimit().flatMap((wait) => {
       if (wait.agentId === cardAgentId) return [];
       const agent = channels.agents().find((candidate) => candidate.id === wait.agentId);
-      return [
-        {
-          ...wait,
-          changesModel: Boolean(choiceAfterOtherWork(agent, (choice) => env.usageLimited?.(choice) === true)),
-        },
-      ];
+      return [{ ...wait, changesModel: held !== undefined && modelAfterOtherWork(agent, held) !== undefined }];
     });
   });
 

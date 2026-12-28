@@ -8,6 +8,7 @@ import {
   type UpdateAgentInput,
   workspaceAccessEnforced,
 } from "@openbot/contracts/ipc";
+import { type HeldModels, modelAfterOtherWork } from "@openbot/team-client/model-after-other-work";
 import { toast } from "@openbot/ui";
 import { findModelOption } from "@openbot/ui/components/provider-accounts";
 import type { AgentProfile } from "@openbot/ui/data";
@@ -66,6 +67,7 @@ export interface UsageLimitAskSource {
   modelOptions: Accessor<readonly ClientAgentModelOption[]>;
   providers: Accessor<AgentStatus["providers"]>;
   limited: (choice: AgentModelChoice) => boolean;
+  heldModels: Accessor<HeldModels>;
   startsOnBackup: (agentId: string) => boolean;
   update: (agentId: string, updates: Omit<UpdateAgentInput, "agentId">) => Promise<void>;
 }
@@ -86,14 +88,6 @@ function modelSource(
   };
 }
 
-export function choiceAfterOtherWork(
-  agent: Pick<UsageLimitAgent, "pendingRuntime"> | null | undefined,
-  limited: (choice: AgentModelChoice) => boolean,
-): AgentModelChoice | undefined {
-  const next = agent?.pendingRuntime;
-  return next && !limited(next) ? next : undefined;
-}
-
 function movesToBackup(agent: UsageLimitAgent, options: readonly BackupModelOption[]): boolean {
   const backupModels = agent.backupModels;
   return (
@@ -103,7 +97,10 @@ function movesToBackup(agent: UsageLimitAgent, options: readonly BackupModelOpti
 }
 
 export function usageLimitWaitFrom(
-  source: Pick<UsageLimitAskSource, "usageLimits" | "waited" | "modelOptions" | "providers" | "limited"> & {
+  source: Pick<
+    UsageLimitAskSource,
+    "usageLimits" | "waited" | "modelOptions" | "providers" | "limited" | "heldModels"
+  > & {
     askAgain: (agentId: string) => void;
   },
 ) {
@@ -111,7 +108,7 @@ export function usageLimitWaitFrom(
     if (!agent || asked || !isKnownAgentProvider(agent.provider)) return undefined;
     const limits = source.usageLimits();
     if (!(agent.id in limits)) return undefined;
-    const next = choiceAfterOtherWork(agent, source.limited);
+    const next = modelAfterOtherWork(agent, source.heldModels());
     if (next)
       return {
         resetsAt: limits[agent.id] ?? null,
@@ -136,7 +133,7 @@ export function usageLimitAskFrom(source: UsageLimitAskSource) {
     const provider = agent.provider;
     const limits = source.usageLimits();
     if (!(agent.id in limits) || source.startsOnBackup(agent.id)) return undefined;
-    if (choiceAfterOtherWork(agent, source.limited)) return undefined;
+    if (modelAfterOtherWork(agent, source.heldModels())) return undefined;
     const resetsAt = limits[agent.id] ?? null;
     const waited = source.waited();
     if (waited[agent.id] === resetsAt && agent.id in waited) return undefined;
@@ -221,7 +218,15 @@ export function usageLimitAskFrom(source: UsageLimitAskSource) {
         if (Date.now() - ready.awaited.since > CONTINUE_AFTER_SIGN_IN_MS) return;
         const { t, errorMessage } = currentText();
         void ready.ask.onSend(ready.option, false).then(
-          () => toast.success(t("chat.usageLimit.continued", { model: ready.option.model })),
+          () => {
+            const waits = modelAfterOtherWork(source.connect?.()?.heldAgent(), source.heldModels());
+            const { model } = ready.option;
+            toast.success(
+              waits
+                ? t("conversation.header.modelAfterWorkDetail", { next: model })
+                : t("chat.usageLimit.continued", { model }),
+            );
+          },
           (error) => toast.error(errorMessage(error, t("chat.usageLimit.failed"))),
         );
       },
@@ -231,8 +236,14 @@ export function usageLimitAskFrom(source: UsageLimitAskSource) {
 
 export function useUsageLimitAsk() {
   const { agentStatus, modelOptions, updateAgent } = useAgents();
-  const { usageLimits, usageLimitedModels, agentsWaitingForBackup, waitedUsageLimits, setWaitedUsageLimits } =
-    useTurns();
+  const {
+    usageLimits,
+    usageLimitedModels,
+    heldModels,
+    agentsWaitingForBackup,
+    waitedUsageLimits,
+    setWaitedUsageLimits,
+  } = useTurns();
   const { activeServer } = useServers();
   return usageLimitAskFrom({
     available: () => activeServer()?.kind === "local",
@@ -243,6 +254,7 @@ export function useUsageLimitAsk() {
     modelOptions,
     providers: () => agentStatus().providers,
     limited: (choice) => usageLimitedModels().some((held) => sameAgentModelChoice(held, choice)),
+    heldModels,
     startsOnBackup: (agentId) => agentsWaitingForBackup().includes(agentId),
     update: async (agentId, updates) => {
       await updateAgent(agentId, updates);

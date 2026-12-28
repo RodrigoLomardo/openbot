@@ -3557,6 +3557,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   });
   const usageLimitsShown = () => workspace.state.capabilities.includes(AGENT_USAGE_LIMIT_CAPABILITY);
   const usageLimited = (choice: AgentModelChoice) => hostUsageLimits()?.usageLimited(choice) === true;
+  const heldModels = () => hostUsageLimits()?.heldModels() ?? { usageLimitedModels: [], failedModels: [] };
   const providerFailed = (choice: AgentModelChoice) =>
     hostUsageLimits()?.providerFailed(choice, workspace.state.selectedId) === true;
   const heldAgent = () => {
@@ -3575,6 +3576,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     modelOptions: models,
     providers: () => providerAdmin.status().providers,
     limited: usageLimited,
+    heldModels,
     startsOnBackup: (agentId) => hostUsageLimits()?.startsOnBackup(agentId) === true,
     update: async (agentId, updates) => {
       await updateRemoteAgent(remoteAgentAdmin, { agentId, ...updates }, workspace.runtime.updateAgent);
@@ -3589,6 +3591,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     modelOptions: models,
     providers: () => providerAdmin.status().providers,
     limited: usageLimited,
+    heldModels,
   });
   const usageLimitWait = createMemo(() => usageLimitWaitFor(heldAgent(), usageLimitAsk() !== undefined));
   trackUsageLimitShown(() => {
@@ -3620,7 +3623,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     });
   });
   const channelEnvironment: Omit<ChannelConversationEnvironment, "channelId"> = {
-    usageLimited,
+    heldModels,
     isOwnSender: (senderId) =>
       isReaderAuthor(senderId, {
         memberId: workspace.state.memberId,

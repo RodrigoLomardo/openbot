@@ -6320,6 +6320,59 @@ try {
     }
   });
 
+  for (const { title, name, ends } of [
+    {
+      title: "a model from the usage-limit card does not hold messages after the limit ends",
+      name: "Card Limit Ends",
+      ends: "limit",
+    },
+    {
+      title: "a model from the usage-limit card starts after a restart and the agent can go back later",
+      name: "Card Restart",
+      ends: "restart",
+    },
+  ] as const)
+    await check(title, async () => {
+      failing([]);
+      await deleteAgentsWithWaitingWork();
+      await restart();
+      await rm(heldTurnFile, { force: true });
+      try {
+        const agent = await createCodex(name, { automatic: false, order: [] });
+        const caseId = name.replaceAll(" ", "-").toLowerCase();
+        const statusOf = (channelId: string) => {
+          const id = service.channels.store.assignments(channelId).at(-1)?.deliveryId;
+          return id ? mailbox.getDelivery(id)?.delivery.status : undefined;
+        };
+        const older = await assignChannelWork(agent.id, `${name} older`, `held-turn case:${caseId}-older`);
+        await waitFor("the older channel task to run", () => statusOf(older) === "running");
+        const newer = await assignChannelWork(agent.id, `${name} newer`, `usage-partial case:${caseId}`);
+        await waitFor("the agent to reach its limit", () =>
+          service.getRuntimeSnapshot().usageLimits?.some((limit) => limit.agentId === agent.id),
+        );
+        const input = { provider: "claude", model: PRIMARY, reasoningEffort: "medium", leaveUsageLimit: true } as const;
+        await runCauseEffect(service.updateAgent({ agentId: agent.id, ...input }));
+        assert.equal(agentOf(agent.id).pendingRuntime?.provider, "claude", "The change waits.");
+
+        if (ends === "limit") {
+          await runCauseEffect(service.resetProviderUsage("codex", DEFAULT_PROVIDER_ACCOUNT_ID));
+          await completedChannelTask(newer);
+          assert.equal(statusOf(older), "running", "The held work does not wait for the older task.");
+          assert.equal(agentOf(agent.id).pendingRuntime, undefined, "The change ends with the limit.");
+          assert.equal(agentOf(agent.id).provider, "codex", "The agent keeps its own model.");
+        } else {
+          await restart();
+          await waitFor("the change to apply after the restart", () => agentOf(agent.id).provider === "claude");
+          assert.equal(agentOf(agent.id).usageLimitReturn?.model, CODEX_MODEL, "The agent can go back.");
+        }
+        return { ends, provider: agentOf(agent.id).provider };
+      } finally {
+        writeFileSync(heldTurnFile, "release");
+        await deleteAgentsWithWaitingWork();
+        await restart();
+      }
+    });
+
   for (const { title, name, input, returns } of [
     {
       title: "a model change behind a channel task gives its own reason, not the usage limit",

@@ -1,5 +1,6 @@
 import type { ChannelTaskWait } from "@openbot/contracts/ipc";
 import { channelLimitWaits } from "@openbot/team-client/channel-limit-waits";
+import { modelAfterOtherWork } from "@openbot/team-client/model-after-other-work";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useQueryScope } from "@/features/auth/context/mobile-session-context";
@@ -50,6 +51,10 @@ export function useChannelWaits(serverId: string, channelId: string): ChannelWai
     if (archived || !online || !page) return NO_WAITS;
     const agentName = (id: string | undefined) =>
       id === undefined ? undefined : agents.find((agent) => agent.serverId === serverId && agent.id === id)?.name;
+    const waitsWork = (name: string) => ({
+      sentence: t("mobile.channel.chat.waitWork", { name }),
+      reason: t("mobile.channel.chat.waitReasonWork"),
+    });
     const waitText = (wait: ChannelTaskWait, name: string): Omit<ChannelWaitRow, "agentId" | "name"> => {
       if (wait.reason === "agent-busy")
         return wait.channelId === channelId
@@ -61,17 +66,9 @@ export function useChannelWaits(serverId: string, channelId: string): ChannelWai
               sentence: t("mobile.channel.chat.waitBusy", { name, channel: wait.channelName }),
               reason: t("mobile.channel.chat.waitReasonElsewhere", { channel: wait.channelName }),
             };
-      if (wait.reason === "agent-working")
-        return {
-          sentence: t("mobile.channel.chat.waitWork", { name }),
-          reason: t("mobile.channel.chat.waitReasonWork"),
-        };
+      if (wait.reason === "agent-working") return waitsWork(name);
       if (wait.reason === "queue-held") {
-        if (wait.hold === "agent-busy" || wait.hold === "task-limit")
-          return {
-            sentence: t("mobile.channel.chat.waitWork", { name }),
-            reason: t("mobile.channel.chat.waitReasonWork"),
-          };
+        if (wait.hold === "agent-busy" || wait.hold === "task-limit") return waitsWork(name);
         if (wait.hold === "agent-restarting")
           return {
             sentence: t("mobile.channel.chat.waitRestart", { name }),
@@ -130,6 +127,11 @@ export function useChannelWaits(serverId: string, channelId: string): ChannelWai
       for (const wait of channelLimitWaits(page, limits)) {
         const name = agentName(wait.agentId);
         if (!name) continue;
+        const owner = agents.find((agent) => agent.serverId === serverId && agent.id === wait.agentId);
+        if (modelAfterOtherWork(owner, usageLimits.data)) {
+          add(wait.agentId, name, waitsWork(name));
+          continue;
+        }
         const reset = planLimitResetDate(wait);
         const resetText = reset ? format.date(reset, PLAN_LIMIT_RESET_FORMAT) : null;
         add(

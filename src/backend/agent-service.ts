@@ -1114,6 +1114,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
   readonly #requestedChannelContexts = new Map<string, Map<string, string>>();
   readonly #listedAfterStart = new WeakSet<AgentClient>();
   #slotRetryQueued = false;
+  readonly #queuedLimitLeaves = new Set<string>();
   readonly #queuedModelDeadlines = new Map<string, { choice: string; expired: boolean }>();
   readonly #savedCustomAgents: CustomAgentSource;
   readonly #settlingStaleTaskTurns = new Set<string>();
@@ -3190,6 +3191,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
           deliveryIds.every((id) => this.#waitsForTeammateNewChat(agentId, id)),
         pendingRuntimeWaits: (agentId) =>
           Boolean(this.#store.get(agentId)?.pendingRuntime) &&
+          !this.#queuedLimitLeaveEnded(agentId) &&
           (this.#runtimeHandoverBusy(agentId) || this.#queuedModelWaits(agentId)),
         settleStaleTaskTurns: (agentId) => this.#settleStaleTaskTurnsOnce(agentId),
         signInWait: (agentId, provider) => this.signInWaits.note(agentId, provider),
@@ -6538,15 +6540,16 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       : this.#applyFieldsNow(input, initiatingAgentId).pipe(Effect.asVoid);
     const queueChoice = (choice: AgentModelChoice, current: AgentSummary) =>
       applyOtherFields.pipe(
-        Effect.andThen(() =>
-          queue({
+        Effect.andThen(() => {
+          if (input.leaveUsageLimit) this.#queuedLimitLeaves.add(input.agentId);
+          return queue({
             ...choice,
             reasoningEffort: queuedEffort(
               input.reasoningEffort ?? current.pendingRuntime?.reasoningEffort ?? current.reasoningEffort,
             ),
             ...(input.leaveUsageLimit ? { leaveUsageLimit: true } : {}),
-          }),
-        ),
+          });
+        }),
       );
     const mayStartLater = queueable && modelChosen;
     const queued = previous?.pendingRuntime;
@@ -6610,7 +6613,9 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       yield* lifecycleStep("check provider switch", () => this.#providers.requireProviderOn(requestedProvider));
     const previousChoice = previous ? agentModelChoice(previous) : undefined;
     const moved = previousChoice && nextChoice && !sameAgentModelChoice(previousChoice, nextChoice);
-    const leaving = Boolean(moved && input.leaveUsageLimit && (wasHeld || failingOver || lowUsage));
+    const leaving = Boolean(
+      moved && input.leaveUsageLimit && (wasHeld || failingOver || lowUsage || move === "next-turn"),
+    );
     const spentBalance =
       failingOver && previousChoice !== undefined && this.#usageLimits.isSpent(usageLimitOf(previousChoice));
     const unlicensed =
@@ -7945,7 +7950,16 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
 
   #pendingRuntimeDue(agentId: string): boolean {
     if (!this.#store.get(agentId)?.pendingRuntime) return false;
+    if (this.#queuedLimitLeaveEnded(agentId)) return true;
     return !this.#runtimeHandoverBusy(agentId) && !this.#queuedModelWaits(agentId);
+  }
+
+  #queuedLimitLeaveEnded(agentId: string): boolean {
+    return (
+      this.#store.get(agentId)?.pendingRuntime?.leaveUsageLimit === true &&
+      this.#queuedLimitLeaves.has(agentId) &&
+      this.#usageLimits.mayDrain(agentId)
+    );
   }
 
   #queuedModelWaits(agentId: string): boolean {
@@ -8004,21 +8018,16 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     const change = this.#endpoints.runExclusive(() =>
       Effect.gen({ self: this }, function* () {
         const queued = this.#store.get(agentId)?.pendingRuntime;
-        if (
-          !queued ||
-          this.#runtimeHandoverBusy(agentId) ||
-          this.#queuedModelWaits(agentId) ||
-          this.#removal.deleting().has(agentId)
-        )
-          return false;
-        const { provider, model, reasoningEffort, providerAccountId, leaveUsageLimit = false } = queued;
-        if (leaveUsageLimit && this.#usageLimits.mayDrain(agentId)) {
+        if (!queued || this.#removal.deleting().has(agentId)) return false;
+        if (this.#queuedLimitLeaveEnded(agentId)) {
           yield* this.#store.updateAgent({ agentId, pendingRuntime: null });
           this.#emit({ type: "agents-changed", agents: this.listAgents() });
           return true;
         }
+        if (this.#runtimeHandoverBusy(agentId) || this.#queuedModelWaits(agentId)) return false;
         if (yield* this.#modelMoveWaits(agentId, "next-turn")) return false;
         this.#queuedModelDeadlines.delete(agentId);
+        const { provider, model, reasoningEffort, providerAccountId, leaveUsageLimit = false } = queued;
         const update = {
           agentId,
           provider,
@@ -10614,7 +10623,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         if (!agent) return;
         const run = this.#laneRunAgent(agent, this.#mailbox.taskIdForDelivery(deliveryId));
         const wait = this.#usageLimitWait(run, deliveryId);
-        if (!wait) continue;
+        if (!wait || (run === agent && this.#modelChangeEndsLimit(agent))) continue;
         const requesterIds = yield* this.#mailbox.tellRequestersOfLimitWait(
           deliveryId,
           { teammateName: agent.name, providerName: agentProviderName(wait.provider), endsAt: wait.endsAt },
