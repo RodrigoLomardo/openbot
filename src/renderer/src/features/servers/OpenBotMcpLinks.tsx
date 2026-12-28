@@ -63,14 +63,14 @@ export function OpenBotMcpLinks(props: {
     return known && known !== "asleep" && known !== "none" ? known : null;
   };
 
-  const read = (serverId: string) =>
-    props.calls.manageOpenBotMcp({ action: "list" }, serverId).then(
-      (state): HostLinks | "none" =>
-        state.hostId
-          ? { hostId: state.hostId, issues: state.linkIssues, links: (state.links ?? []).map((link) => link.hostId) }
-          : "none",
-      (): "none" => "none",
-    );
+  async function read(serverId: string): Promise<HostLinks | "none"> {
+    try {
+      const { hostId, linkIssues, links } = await props.calls.manageOpenBotMcp({ action: "list" }, serverId);
+      return hostId ? { hostId, issues: linkIssues, links: (links ?? []).map((link) => link.hostId) } : "none";
+    } catch {
+      return "none";
+    }
+  }
 
   const latestReads = new Map<string, number>();
 
@@ -206,7 +206,7 @@ export function OpenBotMcpLinks(props: {
   }
 
   return (
-    <Show when={nodes().length >= 2}>
+    <>
       <Show when={view.error}>
         <Alert role="alert" tone="danger">
           <AlertContent>
@@ -214,21 +214,23 @@ export function OpenBotMcpLinks(props: {
           </AlertContent>
         </Alert>
       </Show>
-      <ServerLinks
-        servers={nodes()}
-        state={state}
-        savedOn={savedOn}
-        busy={view.busy}
-        onToggle={(first, second, on) => void run(() => change(first, second, on))}
-        onLinkAll={(on) =>
-          void run(async () => {
-            for (const node of nodes().slice(1)) {
-              const linked = state(props.serverId, node.id) !== "off";
-              if (linked !== on) await change(props.serverId, node.id, on);
-            }
-          })
-        }
-      />
-    </Show>
+      <Show when={nodes().length >= 2}>
+        <ServerLinks
+          servers={nodes()}
+          state={state}
+          savedOn={savedOn}
+          busy={view.busy}
+          onToggle={(first, second, on) => void run(() => change(first, second, on))}
+          onLinkAll={(on) =>
+            void run(async () => {
+              for (const node of nodes().slice(1)) {
+                const linked = state(props.serverId, node.id) !== "off";
+                if (linked !== on) await change(props.serverId, node.id, on);
+              }
+            })
+          }
+        />
+      </Show>
+    </>
   );
 }
