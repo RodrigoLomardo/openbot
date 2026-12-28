@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
-import type { ConversationMessage, ConversationSnapshot, ImageGenerationInfo } from "@openbot/contracts/ipc";
+import type {
+  AgentSummary,
+  ConversationMessage,
+  ConversationSnapshot,
+  ImageGenerationInfo,
+} from "@openbot/contracts/ipc";
 import {
   mergeImageGenerationInfo,
   ROUTINE_QUIET_ANSWER_ITEM_TYPE,
@@ -11,7 +16,7 @@ import { type DynamicRecord, isDynamicRecord, isString } from "@openbot/contract
 import { perfTimed } from "../perf-probe-hooks";
 import { shortMessageId } from "../short-message-id";
 import type { AgentRoster } from "./agent-roster";
-import { recordThreadUsageMessage } from "./agent-usage";
+import { isCountedUsageMessage, recordThreadUsageMessage } from "./agent-usage";
 import { type DatabaseCore, deleteReceiptsOf, deleteThreadAttachments } from "./database-core";
 import {
   databaseRow,
@@ -221,9 +226,9 @@ export class ConversationWriter {
       return this.#threadRevision(threadId);
     }
     if (!threadId) return snapshot.revision;
-    const live = snapshot.messages.filter((candidate) => candidate.id === input.messageId);
-    const [message] = withStoredIds(this.#core.connection, threadId, live);
-    if (!message) return this.#threadRevision(threadId);
+    const live = snapshot.messages.find((candidate) => candidate.id === input.messageId);
+    if (!live) return this.#threadRevision(threadId);
+    const message = messageId === live.id ? live : { ...live, id: messageId };
     keepNewMessagesAfterStored(this.#core.connection, threadId, [message]);
     return this.#core.dispatch(
       `conversation:${input.eventType}:${randomUUID()}`,
@@ -241,9 +246,27 @@ export class ConversationWriter {
       ],
       (db, sequences) => {
         const sequence = sequences[0] ?? snapshot.revision;
-        const agent = this.#roster.getAgent(snapshot.agentId);
-        if (!agent) throw new Error(`Unknown agent for conversation: ${snapshot.agentId}`);
-        this.#roster.ensureThreadProjection(db, agent, sequence);
+        const now = new Date().toISOString();
+        const threadUpdate = this.#core
+          .statement(
+            `UPDATE projection_threads
+             SET active_turn_id = ?, updated_at = ?, last_event_sequence = ?
+             WHERE thread_id = ? AND agent_id = ?
+               AND EXISTS (SELECT 1 FROM projection_agents WHERE agent_id = ?)`,
+          )
+          .run(snapshot.activeTurnId, now, sequence, threadId, snapshot.agentId, snapshot.agentId);
+        let agent: AgentSummary | undefined;
+        if (Number(threadUpdate.changes) === 0) {
+          agent = this.#roster.getAgent(snapshot.agentId);
+          if (!agent) throw new Error(`Unknown agent for conversation: ${snapshot.agentId}`);
+          this.#roster.ensureThreadProjection(db, agent, sequence);
+          this.#core
+            .statement(
+              `UPDATE projection_threads
+               SET active_turn_id = ?, updated_at = ?, last_event_sequence = ? WHERE thread_id = ?`,
+            )
+            .run(snapshot.activeTurnId, now, sequence, threadId);
+        }
         const streamedEvent = { threadId, messageId, eventType: input.eventType };
         perfTimed("db.supersedeStreamed", () =>
           supersedeStreamedMessageEvents(this.#core, streamedEvent, sequence, this.#streamedEvents.get(streamedEvent)),
@@ -279,13 +302,11 @@ export class ConversationWriter {
             );
         }
         if (orderBefore !== null) refreshChangedOrder(db, threadId, orderBefore, [message.id]);
-        recordThreadUsageMessage(db, agent, threadId, message);
-        this.#core
-          .statement(
-            `UPDATE projection_threads
-             SET active_turn_id = ?, updated_at = ?, last_event_sequence = ? WHERE thread_id = ?`,
-          )
-          .run(snapshot.activeTurnId, new Date().toISOString(), sequence, threadId);
+        if (isCountedUsageMessage(message)) {
+          const usageAgent = agent ?? this.#roster.getAgent(snapshot.agentId);
+          if (!usageAgent) throw new Error(`Unknown agent for conversation: ${snapshot.agentId}`);
+          recordThreadUsageMessage(db, usageAgent, threadId, message);
+        }
         return { revision: sequence };
       },
     ).revision;
