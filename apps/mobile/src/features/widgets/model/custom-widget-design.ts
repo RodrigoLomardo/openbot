@@ -734,14 +734,12 @@ function placeHeights(node: DesignNode, height: number): void {
     return;
   }
   const innerW = node.w - node.padding * 2;
-  const flexible = node.children.filter((child) => child.flexV);
-  const fixed = node.children.filter((child) => !child.flexV).reduce((sum, child) => sum + child.h, gapsOf(node));
-  const shares = shareOut(
-    flexible.map((child) => designContentHeight(child, innerW)),
-    innerH - fixed,
-  );
-  for (const child of node.children)
-    placeHeights(child, child.flexV ? (shares.shift() ?? 0) : Math.min(child.h, innerH));
+  const heights = node.children.map((child) => designContentHeight(child, innerW));
+  const least = heights.filter((_, index) => node.children[index]?.flexV);
+  const fixed = heights.reduce((sum, value, index) => sum + (node.children[index]?.flexV ? 0 : value), gapsOf(node));
+  const shares = shareOut(least, innerH - fixed);
+  for (const [index, child] of node.children.entries())
+    placeHeights(child, child.flexV ? (shares.shift() ?? 0) : Math.min(heights[index] ?? 0, innerH));
 }
 
 function place(node: DesignNode, width: number, height: number): void {
