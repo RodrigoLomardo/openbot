@@ -682,11 +682,16 @@ function gapsOf(node: DesignStack): number {
   return node.spacing * Math.max(0, node.children.length - 1);
 }
 
+function fixedRowWidth(node: DesignNode): number {
+  if (node.type === "spacer") return node.size;
+  return node.type === "text" || node.flexH ? 0 : node.w;
+}
+
 function childWidths(node: DesignStack): number[] {
   const innerW = node.w - node.padding * 2;
   if (node.axis !== "h") return node.children.map(() => innerW);
   const texts = node.children.reduce((sum, child) => sum + (child.type === "text" ? child.w : 0), 0);
-  const others = node.children.reduce((sum, child) => sum + (child.type === "text" ? 0 : child.w), gapsOf(node));
+  const others = node.children.reduce((sum, child) => sum + fixedRowWidth(child), gapsOf(node));
   const shrink = Math.min(1, Math.max(0, innerW - others) / Math.max(1, texts));
   return node.children.map((child) => (child.type === "text" ? child.w * shrink : child.w));
 }
