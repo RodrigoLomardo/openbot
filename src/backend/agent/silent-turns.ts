@@ -30,7 +30,8 @@ export class SilentTurns {
   #awakeSince = 0;
   #announced = "[]";
   readonly #read = new Set<string>();
-  #silentChannels = new Map<string, string>();
+  readonly #readChannelTurns = new Map<string, string>();
+  #silentChannelTurns = new Map<string, string>();
 
   constructor(sources: SilentTurnSources) {
     this.#sources = sources;
@@ -64,7 +65,10 @@ export class SilentTurns {
   }
 
   channelService(turnId: string): string | null {
-    return this.#silent().find((turn) => turn.channelId !== null && turn.turnId === turnId)?.service ?? null;
+    const silent = this.#silent().find((turn) => turn.turnId === turnId);
+    if (!silent || silent.channelId === null) return null;
+    this.#readChannelTurns.set(turnId, silent.channelId);
+    return silent.service;
   }
 
   read(): AgentRuntimeSilentTurn[] {
@@ -85,12 +89,13 @@ export class SilentTurns {
 
   #checkChannels(): void {
     const silent = new Map<string, string>();
-    for (const { channelId, turnId } of this.#silent())
-      if (channelId !== null) silent.set(channelId, `${silent.get(channelId) ?? ""}${turnId},`);
-    const previous = this.#silentChannels;
-    this.#silentChannels = silent;
-    for (const channelId of new Set([...previous.keys(), ...silent.keys()]))
-      if (previous.get(channelId) !== silent.get(channelId)) this.#sources.channelChanged(channelId);
+    for (const { channelId, turnId } of this.#silent()) if (channelId !== null) silent.set(turnId, channelId);
+    const started = [...silent].filter(([turnId]) => !this.#silentChannelTurns.has(turnId));
+    const ended = [...this.#silentChannelTurns, ...this.#readChannelTurns].filter(([turnId]) => !silent.has(turnId));
+    this.#silentChannelTurns = silent;
+    this.#readChannelTurns.clear();
+    for (const channelId of new Set([...started, ...ended].map(([, changed]) => changed)))
+      this.#sources.channelChanged(channelId);
   }
 
   #check(): void {
