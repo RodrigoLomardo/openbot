@@ -1,12 +1,16 @@
 import { canAdministerServer, type ServerSummary } from "@openbot/contracts/ipc";
 import type { McpManagementState } from "@openbot/contracts/openbot-mcp";
+import { OPENBOT_MCP_CAPABILITY } from "@openbot/contracts/team-protocol/openbot-mcp-v1";
 import { Alert, AlertContent, AlertDescription } from "@openbot/ui";
 import { type ServerLinkNode, type ServerLinkState, ServerLinks } from "@openbot/ui/features/servers/ServerLinks";
 import { useText } from "@openbot/ui/text";
-import { createMemo, createStore, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createStore, Show, untrack } from "solid-js";
 import type { OpenBotMcpCalls } from "./OpenBotMcpPanel";
 
-export type LinkServer = Pick<ServerSummary, "id" | "name" | "logoUrl" | "appearance" | "state" | "kind" | "role">;
+export type LinkServer = Pick<
+  ServerSummary,
+  "id" | "name" | "logoUrl" | "appearance" | "state" | "kind" | "role" | "compatibility"
+>;
 
 type HostLinks = { hostId: string; links: string[]; issues: McpManagementState["linkIssues"] };
 
@@ -68,17 +72,34 @@ export function OpenBotMcpLinks(props: {
       (): "none" => "none",
     );
 
+  const latestReads = new Map<string, number>();
+
   async function refresh(servers: readonly LinkServer[]) {
     const results = await Promise.all(
-      servers.map(async (server) => [server.id, asleep(server) ? "asleep" : await read(server.id)] as const),
+      servers.map(async (server) => {
+        const order = (latestReads.get(server.id) ?? 0) + 1;
+        latestReads.set(server.id, order);
+        return { id: server.id, order, value: asleep(server) ? "asleep" : await read(server.id) } as const;
+      }),
     );
     setView((state) => {
-      for (const [id, value] of results) state.hosts[id] = value;
+      for (const { id, order, value } of results) if (latestReads.get(id) === order) state.hosts[id] = value;
     });
   }
 
-  onSettled(() => {
-    void refresh(others());
+  const connectionOf = (server: LinkServer) =>
+    `${server.state} ${server.compatibility?.capabilities.includes(OPENBOT_MCP_CAPABILITY) ?? false}`;
+  const connections = createMemo(() => JSON.stringify(others().map((server) => [server.id, connectionOf(server)])));
+  const readConnections = new Map<string, string>();
+
+  createEffect(connections, () => {
+    const changed = untrack(others).filter((server) => {
+      const known = readConnections.get(server.id);
+      if (known === connectionOf(server) || (known !== undefined && server.state === "connecting")) return false;
+      readConnections.set(server.id, connectionOf(server));
+      return true;
+    });
+    if (changed.length) void refresh(changed);
   });
 
   const nodes = createMemo((): ServerLinkNode[] => {
@@ -117,6 +138,11 @@ export function OpenBotMcpLinks(props: {
     if (forward && backward) return "linked";
     if ((forward && backward === null) || (backward && forward === null)) return "waiting";
     return "off";
+  };
+
+  const savedOn = (first: string, second: string) => {
+    const secondHost = hostOf(second);
+    return secondHost && linksOf(first)?.links.includes(secondHost) ? first : second;
   };
 
   const serverById = (id: string) => props.servers.find((server) => server.id === id);
@@ -190,6 +216,7 @@ export function OpenBotMcpLinks(props: {
       <ServerLinks
         servers={nodes()}
         state={state}
+        savedOn={savedOn}
         busy={view.busy}
         onToggle={(first, second, on) => void run(() => change(first, second, on))}
         onLinkAll={(on) =>
