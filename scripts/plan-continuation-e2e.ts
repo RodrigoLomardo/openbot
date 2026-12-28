@@ -46,6 +46,7 @@ const fakeCodex = join(root, "codex");
 const fakeLog = join(root, "codex.jsonl");
 const NOTE_MARKER = "OpenBot note, not a message from the user";
 const CHECK_MARKER = "OpenBot finish check";
+const ROUTINE_CHECK_MARKER = "OpenBot routine check";
 const CUT_OFF = "Incomplete response returned, reason: max_messages";
 const ROUTINE_TOKEN = `sk-ant-api03-${"a1B2".repeat(12)}`;
 const STREAM_DROPPED = "stream disconnected before completion: Connection reset by peer (os error 54)";
@@ -141,7 +142,6 @@ type Verdict =
       alreadyApproved?: boolean;
       waitsForUser?: boolean;
       stepNeedsFrom?: string;
-      leftNow?: string;
       otherSubject?: boolean;
       workVerb?: string;
       onlyFeedback?: boolean;
@@ -164,6 +164,7 @@ if (process.argv.includes("--version")) {
 const LOG = ${JSON.stringify(fakeLog)};
 const NOTE = ${JSON.stringify(NOTE_MARKER)};
 const CHECK = ${JSON.stringify(CHECK_MARKER)};
+const ROUTINE_CHECK = ${JSON.stringify(ROUTINE_CHECK_MARKER)};
 const config = { config: { mcp_servers: {} }, layers: [{ name: { type: "user", file: "/fake/.codex/config.toml", profile: null }, version: "1", config: { mcp_servers: {} } }] };
 let buffer = "";
 let threads = 0;
@@ -315,13 +316,18 @@ const answer = (message) => {
     case "thread/read": return write({ id: message.id, result: { thread: { id: params.threadId, turns: [] } } });
     case "turn/start": {
       const text = (params.input || []).map((item) => item.text || "").join("\\n");
-      const next = text.includes(NOTE) ? (scripts.get(params.threadId) || [])[0] : text.includes(CHECK) ? undefined : planned(text)[0];
+      const next = text.includes(NOTE) ? (scripts.get(params.threadId) || [])[0] : text.includes(CHECK) || text.includes(ROUTINE_CHECK) ? undefined : planned(text)[0];
       if (next && next.refusesStart) return write({ id: message.id, error: { code: -32000, message: "The provider refused this turn." } });
       const turnId = "turn-" + process.pid + "-" + (++turns);
       write({ id: message.id, result: { turn: { id: turnId, status: "inProgress", items: [] } } });
       write({ method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } });
       if (text.includes(${JSON.stringify(THREAD_TITLE_MARKER)})) {
         return finish({ threadId: params.threadId, turnId, script: { steps: [], answer: '{"title":"Work"}' } });
+      }
+      if (text.includes(ROUTINE_CHECK)) {
+        const rest = /<<ROUTINE([\\s\\S]*?)ROUTINE>>/.exec(text);
+        log({ method: "routineCheck", text });
+        return finish({ threadId: params.threadId, turnId, script: { steps: [], answer: rest ? rest[1] : "No answer." } });
       }
       if (text.includes(CHECK)) {
         const named = /<<VERDICT([\\s\\S]*?)VERDICT>>/.exec(text);
@@ -419,6 +425,7 @@ const loggedEntries = <T extends { method: string }>(method: T["method"]): T[] =
   readJsonLines<T>(fakeLog).filter((entry) => entry.method === method);
 const loggedTurns = () => loggedEntries<LoggedTurn>("turn");
 const loggedChecks = () => loggedEntries<{ method: string; text: string }>("check");
+const loggedRoutineChecks = () => loggedEntries<{ method: string; text: string }>("routineCheck");
 
 function earlierStepsOf(checkText: string): string {
   return /<earlier-steps>\n([\s\S]*?)\n<\/earlier-steps>/.exec(checkText)?.[1] ?? "";
@@ -4061,133 +4068,117 @@ try {
       },
       { recordConversationEvent: false },
     );
-  const ROUTINE_LINE = '- name "Release queue", schedule ';
-  const saysRoutineWaits = (count: number, steps: FakeTurn["steps"] = []): FakeTurn[] =>
-    Array.from({ length: count }, (_, index) => ({
+  const saysRoutineWaits = (steps: FakeTurn["steps"] = []): FakeTurn[] =>
+    Array.from({ length: 4 }, (_, index) => ({
       steps,
       commands: [`check build ${index}`],
       answer: "The build still runs. The routine releases the export fix when it ends.",
     }));
-  const asksWithRoutine = async (agentId: string, text: string, verdict: Verdict, turns: FakeTurn[]) => {
+  const notReleased = (part: string): Verdict => ({ verdict: "continue", missing: `Release the ${part}.` });
+  const asksWithRoutine = async (
+    agentId: string,
+    text: string,
+    verdict: Verdict,
+    rest: { leftNow: string; routineDoesRest: boolean } | null,
+    turns: FakeTurn[],
+  ) => {
     const mark = loggedTurns().length;
-    const checks = loggedChecks().length;
-    const id = await send(agentId, `${text} ${verdicts(verdict, verdict)} ${plan(...turns)}`);
+    const checks = loggedRoutineChecks().length;
+    const scripted = rest ? `<<ROUTINE${JSON.stringify(rest)}ROUTINE>>` : "";
+    const id = await send(agentId, `${text} ${verdicts(verdict)} ${scripted} ${plan(...turns)}`);
     assert.equal(await settled(id), "completed");
-    return { notes: turnsSince(mark).map((turn) => turn.note), checks: loggedChecks().slice(checks) };
+    return { notes: turnsSince(mark).map((turn) => turn.note), checks: loggedRoutineChecks().slice(checks) };
   };
 
   await check("a request that an active routine finishes later ends with no stop line", async () => {
     const agent = await createAgent("Releaser");
     releaseRoutine(agent.id, true);
+    const covered = { leftNow: "", routineDoesRest: true };
     const waited = await asksWithRoutine(
       agent.id,
       "Release the export fix.",
-      { verdict: "waiting" },
-      saysRoutineWaits(4),
+      notReleased("export fix"),
+      covered,
+      saysRoutineWaits(),
     );
     assert.deepEqual(waited.notes, [false], "The agent does not continue while the routine does the rest.");
     const prompt = waited.checks[0]?.text ?? "";
-    assert.ok(prompt.includes(ROUTINE_LINE), "The check knows the routine when the turn did not use it.");
+    assert.ok(prompt.includes('- name "Release queue", schedule '), "The check knows the routine.");
     assert.ok(prompt.includes("When it ends, release the export fix."), "The check knows the task of the routine.");
+    assert.ok(prompt.includes("- Release the export fix."), "The check knows the open work.");
     assert.ok(!prompt.includes(ROUTINE_TOKEN), "The check does not get a key from the task.");
-    assert.ok(prompt.includes('|"waiting"'), "The check can answer waiting.");
     const planned = await asksWithRoutine(
       agent.id,
       "Continue the release.",
-      { verdict: "waiting" },
-      saysRoutineWaits(4, [
+      { verdict: "done" },
+      covered,
+      saysRoutineWaits([
         ["Start the build", "completed"],
         ["Release the export fix", "pending"],
       ]),
     );
     assert.deepEqual(planned.notes, [false], "An open plan step that the routine does later does not continue.");
+    assert.ok(planned.checks[0]?.text.includes("- Release the export fix"), "The check knows the open plan step.");
     assert.equal(stopLines(agent.id).length, 0, "The chat does not say that the agent stopped.");
-    const other = await asksWithRoutine(
-      agent.id,
-      "Fix the parser.",
-      { verdict: "continue", missing: "Run the parser tests." },
-      [
-        { steps: [], commands: ["fix parser"], answer: "I fixed the parser. The tests did not run yet." },
-        { steps: [], commands: ["run parser tests"], answer: "The parser tests pass." },
-      ],
-    );
-    assert.equal(other.notes[1], true, "Work that the routine does not do continues.");
-    const partLeft = await asksWithRoutine(
-      agent.id,
-      "Release the export fix, and write the release note now.",
-      { verdict: "waiting", leftNow: "Write the release note." },
-      [...saysRoutineWaits(1), { steps: [], commands: ["write note"], answer: "The release note is written." }],
-    );
-    assert.equal(partLeft.notes[1], true, "A part that the agent can do now continues while another part waits.");
-    const mark = loggedTurns().length;
-    const planPartLeft = await asksWithRoutine(
-      agent.id,
-      "Release the export fix, and update the help page now.",
-      { verdict: "waiting", leftNow: "Update the help page." },
-      [
-        ...saysRoutineWaits(1, [
-          ["Update the help page", "completed"],
-          ["Release the export fix", "pending"],
-        ]),
-        { steps: [], commands: ["edit help page"], answer: "The help page is updated." },
-      ],
-    );
-    assert.equal(planPartLeft.notes[1], true, "The part continues while the open plan step waits.");
-    const note = turnsSince(mark)[1]?.text ?? "";
-    assert.ok(note.includes("Update the help page."), "The note names the part that is left.");
-    assert.ok(!note.includes("[pending] Release the export fix"), "The note does not name the step of the routine.");
-    return { turns: [waited.notes, planned.notes, other.notes, partLeft.notes, planPartLeft.notes] };
+    return { turns: [waited.notes, planned.notes] };
   });
 
-  await check("a routine with no run before its end time does not let the finish check wait", async () => {
-    const agent = await createAgent("Ender");
-    releaseRoutine(agent.id, true, new Date(Date.now() + 60_000).toISOString());
-    const asked = await asksWithRoutine(agent.id, "Release the export fix.", { verdict: "done" }, saysRoutineWaits(1));
-    assert.equal(asked.checks.length, 1);
-    assert.ok(!asked.checks[0]?.text.includes(ROUTINE_LINE), "The check does not count the routine.");
-    assert.ok(!asked.checks[0]?.text.includes('|"waiting"'), "The check cannot answer waiting.");
-    return { checks: asked.checks.length };
+  await check("work that an active routine does not do still continues", async () => {
+    const agent = await createAgent("Worker");
+    releaseRoutine(agent.id, true);
+    const fixes: FakeTurn[] = [
+      { steps: [], commands: ["fix parser"], answer: "I fixed the parser. The tests did not run yet." },
+      { steps: [], commands: ["run parser tests"], answer: "The parser tests pass." },
+    ];
+    const answers = {
+      other: { leftNow: "", routineDoesRest: false },
+      partLeft: { leftNow: "Run the tests.", routineDoesRest: true },
+      noAnswer: null,
+    };
+    const notes: Record<string, boolean[]> = {};
+    for (const [name, rest] of Object.entries(answers)) {
+      const asked = await asksWithRoutine(agent.id, `Fix the parser (${name}).`, notReleased(name), rest, fixes);
+      assert.equal(asked.checks.length > 0, true, `${name}: the check runs.`);
+      assert.equal(asked.notes[1], true, `${name}: the agent continues.`);
+      notes[name] = asked.notes;
+    }
+    const finished = await asksWithRoutine(agent.id, "Say hello.", { verdict: "done" }, null, fixes.slice(1));
+    assert.equal(finished.checks.length, 0, "A request that is done starts no check of the routines.");
+    return notes;
   });
 
-  await check("a paused routine and the routine of a run do not let the finish check wait", async () => {
+  await check("a routine that does not run later, and a routine run, start no check of the routines", async () => {
     const agent = await createAgent("Pauser");
     const routine = releaseRoutine(agent.id, false);
-    const paused = await asksWithRoutine(agent.id, "Release the export fix.", { verdict: "done" }, saysRoutineWaits(1));
-    assert.equal(paused.checks.length, 1);
-    assert.ok(!paused.checks[0]?.text.includes(ROUTINE_LINE), "The check does not count a paused routine.");
-    assert.ok(!paused.checks[0]?.text.includes('|"waiting"'), "The check cannot answer waiting.");
+    releaseRoutine(agent.id, true, new Date(Date.now() + 600_000).toISOString());
+    const asked = await asksWithRoutine(
+      agent.id,
+      "Release the export fix now.",
+      notReleased("paused fix"),
+      { leftNow: "", routineDoesRest: true },
+      saysRoutineWaits().slice(0, 2),
+    );
+    assert.equal(asked.checks.length, 0, "A paused routine and one with no run before its end time do not count.");
+    assert.equal(asked.notes[1], true, "The agent continues.");
+    const steps = (release: StepStatus): FakeTurn["steps"] => [
+      ["Check the build", "completed"],
+      ["Release the export fix", release],
+    ];
     current.service.updateRoutine({
       agentId: agent.id,
       routineId: routine.id,
       active: true,
       instruction: `Release the export fix. ${plan(
-        {
-          steps: [
-            ["Check the build", "completed"],
-            ["Release the export fix", "pending"],
-          ],
-          answer: "The build ended.",
-        },
-        {
-          steps: [
-            ["Check the build", "completed"],
-            ["Release the export fix", "completed"],
-          ],
-          answer: "The export fix is released.",
-        },
-      )} ${verdicts({ verdict: "continue", missing: "Release the export fix." })}`,
+        { steps: steps("pending"), answer: "The build ended." },
+        { steps: steps("completed"), answer: "The export fix is released." },
+      )} ${verdicts({ verdict: "continue", missing: "Release the fix of the run." })}`,
     });
-    const checks = loggedChecks().length;
     const run = await runCauseEffect(current.service.testRoutine({ agentId: agent.id, routineId: routine.id }));
     assert.ok(run.deliveryId);
+    const checks = loggedRoutineChecks().length;
     assert.equal(await settled(run.deliveryId), "completed");
-    const ran = loggedChecks().slice(checks);
-    assert.ok(ran.length > 0, "The finish check of the run starts.");
-    assert.ok(
-      ran.every(({ text }) => !text.includes(ROUTINE_LINE) && !text.includes('|"waiting"')),
-      "A routine run does not wait for its own next run.",
-    );
-    return { runChecks: ran.length };
+    assert.equal(loggedRoutineChecks().length, checks, "A routine run does not wait for its own next run.");
+    return { turns: asked.notes };
   });
 
   await check("open plan steps of another request in a chat with an open wait still continue", async () => {

@@ -73,7 +73,6 @@ import {
   type SkippedRoutineRuns,
 } from "./delivery-content";
 import { OTHER_WORK_HOLDS } from "./drain-scheduler";
-import type { FinishCheckRoutine } from "./finish-check";
 import { historyExcerpt } from "./handoff-history";
 import { type OpenBotToolResponse, openBotToolFailure, openBotToolResult } from "./openbot-tool-result";
 import { RoutineCards, type RoutineProviderFailure } from "./routine-cards";
@@ -91,6 +90,7 @@ import {
   withoutIdleHold,
 } from "./routine-failure-streak";
 import { isNoUpdateAnswer, quietRoutineRun } from "./routine-quiet-runs";
+import type { ActiveRoutine } from "./routine-rest-check";
 import { routineRunAnswer } from "./routine-run-answer";
 import {
   COMPLETE_ROUTINE_TOOL,
@@ -908,7 +908,7 @@ export class RoutineScheduler implements RoutineDueSource {
     return routines.map((routine) => withFailureHold(routine, holds));
   }
 
-  workingRoutines(agentId: string): FinishCheckRoutine[] {
+  workingRoutines(agentId: string): ActiveRoutine[] {
     return this.listRecordsFor(agentId)
       .filter((routine) => routine.active && !("failureHold" in routine) && hasLaterRun(routine))
       .map(({ name, instruction, timezone, trigger }) => ({

@@ -474,6 +474,12 @@ import {
   routineReportCheckPrompt,
 } from "./agent/routine-report-check";
 import { type RoutineReport, RoutineReportRetries } from "./agent/routine-report-retries";
+import {
+  type RoutineRestCheckInput,
+  RoutineRestCheckResult,
+  routineDoesRest,
+  routineRestCheckPrompt,
+} from "./agent/routine-rest-check";
 import { answerTurnIds, earlierRunTurnIds } from "./agent/routine-run-answer";
 import {
   type RoutineMutationOptions,
@@ -3365,6 +3371,8 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
               skipsFinishCheck: (agentId: string) => this.#sideRequestsShareEndpointCache(agentId),
               requestTimezone: (deliveryId: string) => this.#routines.deliveryTimezone(deliveryId),
               activeRoutines: (agentId: string) => this.#routines.workingRoutines(agentId),
+              checkRoutineRest: (agentId: string, input: RoutineRestCheckInput) =>
+                this.#checkRoutineRest(agentId, input),
             }
           : {}),
         awaitsChannelResult: (agentId, taskId, turnIds) =>
@@ -5203,6 +5211,19 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       }),
     ),
   ).bind(this);
+
+  readonly #checkRoutineRest = Effect.fn("AgentService.checkRoutineRest")(function* (
+    this: AgentService,
+    agentId: string,
+    input: RoutineRestCheckInput,
+  ) {
+    const answer = yield* this.#backgroundJson(agentId, "finish-check", routineRestCheckPrompt(input), () => true);
+    if (!answer) return false;
+    const result = yield* Schema.decodeUnknownEffect(RoutineRestCheckResult)(answer.json);
+    const doesRest = routineDoesRest(result);
+    logger.info("A routine rest check answered.", { agentId, doesRest, model: answer.modelId });
+    return doesRest;
+  }).bind(this);
 
   readonly #checkRoutineReport = Effect.fn("AgentService.checkRoutineReport")(function* (
     this: AgentService,

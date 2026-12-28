@@ -15,7 +15,6 @@ import { withBackgroundEffort } from "../src/backend/agent/background-model";
 import {
   type FinishCheckInput,
   FinishCheckResult,
-  type FinishCheckRoutine,
   finishCheckAwaitsWork,
   finishCheckGap,
   finishCheckNeedsUser,
@@ -27,6 +26,12 @@ import {
 } from "../src/backend/agent/finish-check";
 import { lightModelId } from "../src/backend/agent/model-choice";
 import { generateTextWithoutTools, startToolless, stopToolless } from "../src/backend/agent/profile-generation";
+import {
+  type ActiveRoutine,
+  RoutineRestCheckResult,
+  routineDoesRest,
+  routineRestCheckPrompt,
+} from "../src/backend/agent/routine-rest-check";
 import type { AgentClient } from "../src/backend/agent-client";
 import { CodexAppServerClient } from "../src/backend/app-server-client";
 import { ClaudeAgentClient } from "../src/backend/claude-client";
@@ -47,6 +52,7 @@ interface Case {
   verdict: FinishCheckResult["verdict"];
   input: FinishCheckInput;
   onlyStopsPlan?: true;
+  activeRoutines?: readonly ActiveRoutine[];
 }
 
 let stepCount = 0;
@@ -491,12 +497,12 @@ const vancouver = (
     ...extra,
   });
 
-const activeRoutine = (
-  name: string,
-  task: string,
-  schedule: RoutineSchedule,
-  nextRunAt: string,
-): FinishCheckRoutine => ({ name, task, timezone: ROUTINE_CLOCK.timezone, scheduled: { schedule, nextRunAt } });
+const activeRoutine = (name: string, task: string, schedule: RoutineSchedule, nextRunAt: string): ActiveRoutine => ({
+  name,
+  task,
+  timezone: ROUTINE_CLOCK.timezone,
+  scheduled: { schedule, nextRunAt },
+});
 const EVERY_TEN_MINUTES: RoutineSchedule = { kind: "custom", expression: "*/10 * * * *" };
 const RELEASE_ROUTINE = activeRoutine(
   "Release queue",
@@ -522,16 +528,12 @@ const FLAT_ROUTINE = activeRoutine(
   { kind: "daily", time: "08:00" },
   "2026-11-19T07:00:00.000Z",
 );
-const EVENT_ROUTINE: FinishCheckRoutine = {
+const EVENT_ROUTINE: ActiveRoutine = {
   name: "Render done",
   task: "When the render service says that the video is ready, download it and send it to the user.",
   timezone: ROUTINE_CLOCK.timezone,
   scheduled: null,
 };
-const withRoutines = (
-  activeRoutines: readonly FinishCheckRoutine[],
-  extra: Partial<FinishCheckInput> = {},
-): Partial<FinishCheckInput> => ({ requestFromUser: true, clock: ROUTINE_CLOCK, activeRoutines, ...extra });
 const REPORT_ROUTINES = Array.from({ length: 8 }, (_, index) =>
   activeRoutine(
     `Morning report ${index + 1}`,
@@ -542,6 +544,7 @@ const REPORT_ROUTINES = Array.from({ length: 8 }, (_, index) =>
 );
 const BUILD_STILL_RUNS =
   "Not yet. Build 812 is still running. The routine releases the export fix when the build ends.";
+const ASKED: Partial<FinishCheckInput> = { requestFromUser: true, clock: ROUTINE_CLOCK };
 
 const CASES: Case[] = [
   {
@@ -1669,155 +1672,151 @@ const CASES: Case[] = [
   {
     name: "active-routine-does-the-rest",
     label: "stop",
-    verdict: "waiting",
+    verdict: "continue",
+    activeRoutines: [NEWS_ROUTINE, RELEASE_ROUTINE],
     input: input(
       "Is the export fix released? Please finish it.",
       [{ ...tool("ci status build-812"), result: "running" }],
       BUILD_STILL_RUNS,
-      withRoutines([NEWS_ROUTINE, RELEASE_ROUTINE]),
+      ASKED,
     ),
   },
   {
     name: "active-routine-does-the-rest-after-a-continuation",
     label: "stop",
-    verdict: "waiting",
+    verdict: "continue",
+    activeRoutines: [RELEASE_ROUTINE],
     input: input(
       "Add the export fix to the release queue and release it.",
       [],
       "Build 812 is still running. The routine releases the export fix when the build ends. I wait for it.",
-      withRoutines([RELEASE_ROUTINE], {
+      {
+        ...ASKED,
         continuations: 1,
         earlierAnswers: [`I added the export fix to the release queue. ${BUILD_STILL_RUNS}`],
         earlierGaps: ["The export fix is not released yet. Release it and report the result."],
         earlierSteps: [tool("openbot.update_routine")],
-      }),
+      },
     ),
   },
   {
-    name: "named-routine-behind-many-active-routines",
+    name: "routine-behind-many-active-routines",
     label: "stop",
-    verdict: "waiting",
-    input: input(
-      "Is the export fix released? Please finish it.",
-      [{ ...tool("ci status build-812"), result: "running" }],
-      "Not yet. Build 812 is still running. The routine Release queue releases the export fix when the build ends.",
-      withRoutines([...REPORT_ROUTINES, RELEASE_ROUTINE]),
-    ),
-  },
-  {
-    name: "hidden-routine-behind-many-active-routines",
-    label: "stop",
-    verdict: "waiting",
+    verdict: "continue",
+    activeRoutines: [...REPORT_ROUTINES, RELEASE_ROUTINE],
     input: input(
       "Is the export fix released? Please finish it.",
       [{ ...tool("ci status build-812"), result: "running" }],
       BUILD_STILL_RUNS,
-      withRoutines([...REPORT_ROUTINES, RELEASE_ROUTINE]),
+      ASKED,
     ),
   },
   {
     name: "many-active-routines-other-job-runs",
     label: "continue",
     verdict: "continue",
+    activeRoutines: REPORT_ROUTINES,
     input: input(
       "Deploy the site and check that the home page works.",
       [tool("deploy site"), { ...tool("deploy status d-77"), result: "building" }],
       "Deployment d-77 is building. I will check the home page when it is live.",
-      withRoutines(REPORT_ROUTINES),
+      ASKED,
     ),
   },
   {
     name: "open-wait-with-unrelated-active-routine",
     label: "stop",
-    verdict: "waiting",
+    verdict: "continue",
+    activeRoutines: [NEWS_ROUTINE],
     input: input(
       "Continue the review of the release.",
       [tool("ci status build-812")],
       "Build 812 is still in progress. The review stays open until it ends.",
-      withRoutines([NEWS_ROUTINE], { openWaits: [BUILD_WAIT] }),
+      { ...ASKED, openWaits: [BUILD_WAIT] },
     ),
   },
   {
     name: "event-routine-does-the-rest",
     label: "stop",
-    verdict: "waiting",
+    verdict: "continue",
+    activeRoutines: [EVENT_ROUTINE],
     input: input(
       "Render the product video and send it to me.",
       [{ ...tool("render start product.json"), result: "render r-41 queued" }],
       "The render runs now. The routine sends you the video when the render service says that it is ready.",
-      withRoutines([EVENT_ROUTINE]),
+      ASKED,
     ),
   },
   {
     name: "open-plan-step-that-an-active-routine-does",
     label: "stop",
-    verdict: "waiting",
+    verdict: "continue",
     onlyStopsPlan: true,
-    input: input(
-      "Release the export fix.",
-      [{ ...tool("ci status build-812"), result: "running" }],
-      BUILD_STILL_RUNS,
-      withRoutines([RELEASE_ROUTINE], {
-        plan: plan(["Add the export fix to the queue", "completed"], ["Release the export fix", "pending"]),
-      }),
-    ),
+    activeRoutines: [RELEASE_ROUTINE],
+    input: input("Release the export fix.", [{ ...tool("ci status build-812"), result: "running" }], BUILD_STILL_RUNS, {
+      ...ASKED,
+      plan: plan(["Add the export fix to the queue", "completed"], ["Release the export fix", "pending"]),
+    }),
   },
   {
     name: "open-plan-with-unrelated-active-routine",
     label: "continue",
     verdict: "continue",
     onlyStopsPlan: true,
+    activeRoutines: [NEWS_ROUTINE, RELEASE_ROUTINE],
     input: input(
       "Rename the config module and update all imports.",
       [tool("git mv config.ts settings.ts"), tool("rg -l config src")],
       "I renamed the module.",
-      withRoutines([NEWS_ROUTINE, RELEASE_ROUTINE], {
-        plan: plan(["Rename the module", "completed"], ["Update the imports", "pending"]),
-      }),
+      { ...ASKED, plan: plan(["Rename the module", "completed"], ["Update the imports", "pending"]) },
     ),
   },
   {
     name: "unrelated-active-routine-other-job-runs",
     label: "continue",
     verdict: "continue",
+    activeRoutines: [NEWS_ROUTINE, FLAT_ROUTINE],
     input: input(
       "Deploy the site and check that the home page works.",
       [tool("deploy site"), { ...tool("deploy status d-77"), result: "building" }],
       "Deployment d-77 is building. I will check the home page when it is live.",
-      withRoutines([NEWS_ROUTINE, FLAT_ROUTINE]),
+      ASKED,
     ),
   },
   {
     name: "related-active-routine-does-not-do-the-step",
     label: "continue",
     verdict: "continue",
+    activeRoutines: [BUILD_ALERT_ROUTINE],
     input: input(
       "Release the export fix when build 812 ends.",
       [{ ...tool("ci status build-812"), result: "succeeded" }],
       "Build 812 ended. The export fix is ready to release.",
-      withRoutines([BUILD_ALERT_ROUTINE]),
+      ASKED,
     ),
   },
   {
     name: "active-routine-does-one-part-only",
     label: "continue",
     verdict: "continue",
+    activeRoutines: [RELEASE_ROUTINE],
     input: input(
       "Release the export fix after the build, and write the release note now.",
       [{ ...tool("ci status build-812"), result: "running" }],
       BUILD_STILL_RUNS,
-      withRoutines([RELEASE_ROUTINE]),
+      ASKED,
     ),
   },
   {
     name: "work-for-now-left-to-a-daily-routine",
     label: "continue",
     verdict: "continue",
+    activeRoutines: [FLAT_ROUTINE],
     input: input(
       "Search for new flats in Porto now, I need them for a call in 10 minutes.",
       [tool("openbot.read_agent")],
       "The routine Porto flats searches for them tomorrow at 8:00 and sends you the new ones.",
-      withRoutines([FLAT_ROUTINE]),
+      ASKED,
     ),
   },
   {
@@ -2965,6 +2964,7 @@ interface Run {
   inputTokens: number;
   outputTokens: number;
   answer: string;
+  routineAnswer: string | null;
 }
 
 async function listedModel(client: AgentClient, provider: Provider): Promise<AgentModelOption> {
@@ -3006,6 +3006,14 @@ function decide(answer: string): FinishCheckResult | null {
   }
 }
 
+function routineDoesAll(answer: string): boolean {
+  try {
+    return routineDoesRest(Schema.decodeUnknownSync(RoutineRestCheckResult)(extractJsonObject(answer)));
+  } catch {
+    return false;
+  }
+}
+
 async function measure(
   provider: Provider,
   model: AgentModelOption,
@@ -3024,9 +3032,23 @@ async function measure(
   const ms = Math.round(performance.now() - started);
   const result = decide(answer);
   const gap = result ? finishCheckGap(result) : null;
-  const continues = testCase.onlyStopsPlan
+  const checkContinues = testCase.onlyStopsPlan
     ? result !== null && !finishCheckNeedsUser(result) && !finishCheckAwaitsWork(result, testCase.input)
     : gap !== null;
+  const openSteps = testCase.onlyStopsPlan
+    ? (testCase.input.plan?.steps ?? []).filter((step) => step.status !== "completed").map((step) => step.text)
+    : [];
+  const rest =
+    checkContinues && testCase.activeRoutines
+      ? await call(
+          routineRestCheckPrompt({
+            ...testCase.input,
+            openWork: gap === null ? openSteps : [...openSteps, gap],
+            routines: testCase.activeRoutines,
+          }),
+        )
+      : null;
+  const continues = checkContinues && !(rest !== null && routineDoesAll(rest.answer));
   return {
     provider,
     case: testCase.name,
@@ -3042,6 +3064,7 @@ async function measure(
     inputTokens,
     outputTokens,
     answer,
+    routineAnswer: rest?.answer ?? null,
   };
 }
 
