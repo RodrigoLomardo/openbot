@@ -127,7 +127,7 @@ export function CustomWidgetSync({
   const savedLoaded = saved.loadedFrom === kit.dir;
   const groups = useCustomWidgetServers(!locked);
   const loadedRef = useRef(new Map<string, readonly CustomWidget[]>());
-  const [files, setFiles] = useState(() => customWidgetFiles(kit.dir));
+  const [files, setFiles] = useState<ReadonlySet<string>>(NO_FILES);
   const artRunsInProgress = useRef(0);
   const triedArt = useRef(new Set<string>());
   const loaded = useMemo(() => {

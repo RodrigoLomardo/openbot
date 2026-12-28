@@ -183,6 +183,11 @@ export function createReplyReveal(tokens: Token[]) {
 }
 
 const finishedReveals = new WeakMap<Token[], ReturnType<typeof createReplyReveal>>();
+const NO_WORDS: string[] = [];
+
+export function staticReplyReveal(tokens: Token[]): ReturnType<typeof createReplyReveal> {
+  return { words: NO_WORDS, at: () => tokens };
+}
 
 export function finishedReplyReveal(tokens: Token[]): ReturnType<typeof createReplyReveal> {
   let reveal = finishedReveals.get(tokens);
