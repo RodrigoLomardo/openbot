@@ -682,6 +682,15 @@ function gapsOf(node: DesignStack): number {
   return node.spacing * Math.max(0, node.children.length - 1);
 }
 
+function childWidths(node: DesignStack): number[] {
+  const innerW = node.w - node.padding * 2;
+  if (node.axis !== "h") return node.children.map(() => innerW);
+  const texts = node.children.reduce((sum, child) => sum + (child.type === "text" ? child.w : 0), 0);
+  const others = node.children.reduce((sum, child) => sum + (child.type === "text" ? 0 : child.w), gapsOf(node));
+  const shrink = Math.min(1, Math.max(0, innerW - others) / Math.max(1, texts));
+  return node.children.map((child) => (child.type === "text" ? child.w * shrink : child.w));
+}
+
 export function designContentHeight(node: DesignNode, width: number): number {
   if (node.type === "spacer") return node.axis === "v" ? node.size : 0;
   if (node.type === "text") {
@@ -689,8 +698,8 @@ export function designContentHeight(node: DesignNode, width: number): number {
     return node.line * (node.lines > 0 ? Math.min(needed, node.lines) : needed);
   }
   if (node.type !== "stack") return node.flexV ? 0 : node.h;
-  const innerW = node.w - node.padding * 2;
-  const heights = node.children.map((child) => designContentHeight(child, node.axis === "h" ? child.w : innerW));
+  const widths = childWidths(node);
+  const heights = node.children.map((child, index) => designContentHeight(child, widths[index] ?? 0));
   const content =
     node.axis === "v" ? heights.reduce((sum, value) => sum + value, gapsOf(node)) : Math.max(0, ...heights);
   return content + node.padding * 2;

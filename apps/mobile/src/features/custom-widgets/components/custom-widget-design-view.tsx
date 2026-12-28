@@ -70,7 +70,7 @@ function flexStyle(node: DesignNode, parent: DesignAxis): ViewStyle {
           flexGrow: 1,
           flexShrink: 1,
           flexBasis: 0,
-          minHeight: node.type === "stack" ? designContentHeight(node, node.w) : 0,
+          minHeight: node.type === "stack" ? Math.min(designContentHeight(node, node.w), node.h) : 0,
         }
       : { flexShrink: 0 }),
     ...(node.flexH ? { alignSelf: "stretch" } : {}),
