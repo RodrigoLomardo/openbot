@@ -14,7 +14,7 @@ export const messages = {
   "mobile.server.incomingMcp.linkServer": "Tautkan server",
   "mobile.server.incomingMcp.linked": "Tertaut",
   "mobile.server.incomingMcp.unchecked":
-    "Tertaut di {saved}. {name} tidak dapat diperiksa sekarang. Saat server itu online, baris ini menunjukkan apakah Anda harus menautkannya lagi.",
+    "Tertaut di {saved}. {name} tidak dapat diperiksa sekarang. Jika baris ini nanti menampilkan “Belum tertaut”, tautkan lagi kedua server.",
   "mobile.server.incomingMcp.partial": "Belum tertaut di {name}",
   "mobile.server.incomingMcp.linkAgain": "Tautkan lagi",
   "mobile.server.incomingMcp.asleep": "Tidur",

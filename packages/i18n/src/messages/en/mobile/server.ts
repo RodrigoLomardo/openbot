@@ -12,7 +12,7 @@ export const messages = defineMessages("mobile.server", {
   "mobile.server.incomingMcp.linkServer": "Link a server",
   "mobile.server.incomingMcp.linked": "Linked",
   "mobile.server.incomingMcp.unchecked":
-    "Linked on {saved}. {name} cannot be checked now. When it is online, this row shows if you must link it again.",
+    "Linked on {saved}. {name} cannot be checked now. If this row later shows “Not linked”, link the servers again.",
   "mobile.server.incomingMcp.partial": "Not linked on {name}",
   "mobile.server.incomingMcp.linkAgain": "Link again",
   "mobile.server.incomingMcp.asleep": "Asleep",

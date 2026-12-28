@@ -105,8 +105,9 @@ When one account owns two or more servers, the owner or an admin of those server
 - Admin access alone is not sufficient: one account must own both servers. OpenBot checks this before it
   saves a link. The panel shows which saved links fail the check. You can always turn them off.
 - When the app cannot read one of the servers, the row says which server has the link and which server
-  cannot be checked now. The link can still work: the app and the link use different connections. The row
-  changes when the app can read that server again.
+  cannot be checked now. The link can still work: the app and the link use different connections. In the
+  desktop and phone apps, the row changes when the app can read that server again. The web client can
+  read only the server that is open.
 - When a server is offline while you turn on the switch, only the other server saves the link. When it is
   online again and the row shows **Not linked**, turn on the switch again.
 - In `list_mcp_servers`, the field `serverLink` tells agents that an entry is a linked server.

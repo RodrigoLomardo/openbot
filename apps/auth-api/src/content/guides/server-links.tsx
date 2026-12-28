@@ -75,8 +75,8 @@ export function ServerLinksGuide() {
       </p>
       <p>
         If one server is asleep, its row says so. Turn on the switch and the row shows that this server{" "}
-        <strong>cannot be checked now</strong>. The row changes when the server is back. If it then shows{" "}
-        <strong>Not linked</strong>, turn the switch on once more.
+        <strong>cannot be checked now</strong>. In the desktop and phone apps, the row changes when the server is back.
+        If it then shows <strong>Not linked</strong>, turn the switch on once more.
       </p>
       <h2>What happens during a task</h2>
       <ol>
