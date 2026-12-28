@@ -15,6 +15,7 @@ export interface ReplyJumpStoreDeps {
   scrollElement: () => HTMLDivElement | undefined;
   timelineIndexById: () => ReadonlyMap<VirtualItem["key"], number>;
   scrollToIndex: (index: number) => void;
+  openFoldedReport: (messageId: string) => void;
   setStickToLatest: (value: boolean) => void;
 }
 
@@ -109,6 +110,7 @@ export function createReplyJumpStore(deps: ReplyJumpStoreDeps) {
     agentId: string | undefined,
   ): Promise<HTMLElement | undefined> {
     deps.setStickToLatest(false);
+    deps.openFoldedReport(id);
     let row = await findRow(id);
     if (!isOpen(agentId)) return undefined;
     if (!row && deps.props.onOpenSearchMessage) {
@@ -116,6 +118,7 @@ export function createReplyJumpStore(deps: ReplyJumpStoreDeps) {
       try {
         await deps.props.onOpenSearchMessage(id);
         await nextFrame();
+        deps.openFoldedReport(id);
         row = await findRow(id);
       } finally {
         setLoadingReplyId(null);
